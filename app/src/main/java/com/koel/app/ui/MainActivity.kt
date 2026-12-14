@@ -4,7 +4,7 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -74,7 +74,7 @@ class MainActivity : ComponentActivity() {
     private fun getShizuku() {
         for (link in ShizukuHelp.playStoreLinks(ShizukuManager.SHIZUKU_PACKAGE)) {
             try {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.uri)).setPackage(link.openWith))
+                startActivity(Intent(Intent.ACTION_VIEW, link.uri.toUri()).setPackage(link.openWith))
                 return
             } catch (_: ActivityNotFoundException) {
                 // try the next link

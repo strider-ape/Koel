@@ -16,6 +16,7 @@ import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import com.koel.app.R
 import com.koel.app.data.Recordings
 import java.io.File
@@ -37,7 +38,9 @@ class CallRecorderService : Service() {
     override fun onCreate() {
         super.onCreate()
         tm = getSystemService(TELEPHONY_SERVICE) as TelephonyManager
-        startForeground(NOTIF_ID, buildNotification("Watching for calls"))
+        ServiceCompat.startForeground(
+            this, NOTIF_ID, buildNotification("Watching for calls"), FOREGROUND_TYPE,
+        )
         registerCallback()
     }
 
@@ -148,6 +151,12 @@ class CallRecorderService : Service() {
         private const val NOTIF_ID = 1
         // MediaRecorder.AudioSource.VOICE_CALL == 4. Proven to carry both sides on this device.
         const val VOICE_CALL_SOURCE = MediaRecorder.AudioSource.VOICE_CALL
+
+        /** Matches the manifest. The type only exists from Android 14; before that, 0 (none). */
+        private val FOREGROUND_TYPE =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            else 0
 
         fun start(context: Context) {
             val i = Intent(context, CallRecorderService::class.java)
