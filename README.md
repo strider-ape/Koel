@@ -45,6 +45,15 @@ Requirements: JDK 21, Android SDK (platform 37, build-tools 36), Gradle wrapper 
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
+Release builds are signed with Koel's release key: put `release.jks` and `keystore.properties`
+(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) in the project root. Both are
+git-ignored. Without them, builds fall back to the debug key. Debug builds use the release key
+too when it's present, so they install over the released app.
+
+```
+./gradlew :app:assembleRelease
+```
+
 ## On-device setup
 
 1. Install **Shizuku** from the Play Store and start it (via wireless debugging, or ADB).
@@ -63,6 +72,11 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - [x] Caller number/name from call log; correct in/out direction — v0.3
 - [x] Auto-save recordings to Download/Koel — v0.4
 - [x] Reboot reminder (Shizuku needs restart after reboot) — v0.5
+- [x] Contact names in any script (Persian, Arabic, Gujarati, Hindi, …) — v0.6
+- [x] Works on Android 14+ (the call watcher no longer claims the microphone) — v0.6
+- [x] Auto-record survives Koel being killed; the recorder reconnects by itself — v0.6
+- [x] "Get Shizuku" opens the Play Store when Shizuku isn't installed — v0.6
+- [x] Signed with a release key (v0.5.0 must be uninstalled once) — v0.6
 - [ ] HyperOS battery/autostart hardening (documented in SETUP.md; in-app helper TODO)
 - [ ] Playback with waveform, enhanced/raw toggle
 - [ ] Later: on-device transcription (Hindi/English), search, encryption, backup

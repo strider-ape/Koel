@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -11,13 +13,35 @@ android {
         applicationId = "com.koel.app"
         minSdk = 31 // AudioRecord.Builder.setContext + AttributionSource
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 6
+        versionName = "0.6.0"
+    }
+
+    // Release key: release.jks + keystore.properties in the project root (both git-ignored;
+    // backup in Drive: Projects/Koel Signing Keys/). Without them, builds use the debug key.
+    val signingProps = Properties().apply {
+        val file = rootProject.file("keystore.properties")
+        if (file.exists()) file.inputStream().use { load(it) }
+    }
+    val releaseSigning = if (signingProps.isNotEmpty()) {
+        signingConfigs.create("release") {
+            storeFile = rootProject.file(signingProps.getProperty("storeFile"))
+            storePassword = signingProps.getProperty("storePassword")
+            keyAlias = signingProps.getProperty("keyAlias")
+            keyPassword = signingProps.getProperty("keyPassword")
+        }
+    } else {
+        signingConfigs.getByName("debug")
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = releaseSigning
+        }
+        // Same key as release, so a debug build installs over the released app on a phone.
+        debug {
+            signingConfig = releaseSigning
         }
     }
 

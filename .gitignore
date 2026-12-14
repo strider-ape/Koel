@@ -8,3 +8,9 @@ local.properties
 *.wav
 *.m4a
 research/calltest/*.wav
+
+# Release signing key and its passwords - never commit. Backed up to Drive:
+# Projects/Koel Signing Keys/
+keystore.properties
+*.jks
+*.keystore
