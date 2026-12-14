@@ -18,7 +18,13 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_EXPORT, true)
         set(v) = sp.edit().putBoolean(KEY_EXPORT, v).apply()
 
+    /** Whether Koel has asked for call and contacts access before (to spot "don't ask again"). */
+    var askedAccess: Boolean
+        get() = sp.getBoolean(KEY_ASKED, false)
+        set(v) = sp.edit().putBoolean(KEY_ASKED, v).apply()
+
     companion object {
+        private const val KEY_ASKED = "asked_access"
         private const val KEY_ENHANCE = "enhance_audio"
         private const val KEY_AUTO = "auto_record"
         private const val KEY_EXPORT = "export_downloads"

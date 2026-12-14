@@ -1,0 +1,55 @@
+package com.koel.app.ui.home
+
+import com.koel.app.service.ShizukuManager.State
+
+/** What Home shows: one look for the big shape, a title, a line of help, and at most one action. */
+object HomeStatus {
+
+    enum class Look { LISTENING, RECORDING, CONNECTING, OFF, ATTENTION }
+
+    enum class Action { ALLOW_ACCESS, GET_SHIZUKU, OPEN_SHIZUKU, ALLOW_SHIZUKU, TRY_AGAIN, TURN_ON }
+
+    data class Ui(
+        val look: Look,
+        val title: String,
+        val subtitle: String,
+        val action: Action? = null,
+        val actionLabel: String? = null,
+    )
+
+    /**
+     * [hasAccess]: phone, call log and contacts permissions are granted.
+     * [recording]: a call is being recorded right now.
+     */
+    fun of(shizuku: State, autoRecord: Boolean, hasAccess: Boolean, recording: Boolean): Ui = when {
+        recording -> Ui(Look.RECORDING, "Recording", "Saved when the call ends.")
+        !hasAccess -> Ui(
+            Look.ATTENTION, "Needs access",
+            "Allow calls and contacts so Koel knows when a call starts and who it's with.",
+            Action.ALLOW_ACCESS, "Allow access",
+        )
+        shizuku == State.NOT_INSTALLED -> Ui(
+            Look.ATTENTION, "Needs Shizuku",
+            "Koel records calls through the free Shizuku app.",
+            Action.GET_SHIZUKU, "Get Shizuku",
+        )
+        shizuku == State.NOT_RUNNING -> Ui(
+            Look.ATTENTION, if (autoRecord) "Paused" else "Start Shizuku",
+            "Shizuku isn't running. It needs starting again after every phone restart.",
+            Action.OPEN_SHIZUKU, "Open Shizuku",
+        )
+        shizuku == State.NEEDS_PERMISSION -> Ui(
+            Look.ATTENTION, "Allow Koel",
+            "Shizuku has to let Koel record calls.",
+            Action.ALLOW_SHIZUKU, "Allow in Shizuku",
+        )
+        shizuku == State.FAILED -> Ui(
+            Look.ATTENTION, "Can't reach Shizuku",
+            "Check that Shizuku is running, then try again.",
+            Action.TRY_AGAIN, "Try again",
+        )
+        shizuku == State.BINDING -> Ui(Look.CONNECTING, "Connecting", "Connecting to Shizuku…")
+        !autoRecord -> Ui(Look.OFF, "Off", "Calls aren't being recorded.", Action.TURN_ON, "Turn on")
+        else -> Ui(Look.LISTENING, "Listening", "Every call is recorded by itself.")
+    }
+}

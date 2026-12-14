@@ -3,6 +3,7 @@ package com.koel.app.service
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -19,6 +20,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.koel.app.R
 import com.koel.app.data.Recordings
+import com.koel.app.ui.MainActivity
 import java.io.File
 
 /**
@@ -50,7 +52,14 @@ class CallRecorderService : Service() {
                 override fun onCallStateChanged(state: Int) = handleState(state)
             }
             callback = cb
-            tm.registerTelephonyCallback(mainExecutor, cb)
+            try {
+                tm.registerTelephonyCallback(mainExecutor, cb)
+            } catch (e: SecurityException) {
+                // Phone permission was taken away: nothing to watch until Koel gets it back.
+                Log.w(TAG, "no phone permission; stopping", e)
+                callback = null
+                stopSelf()
+            }
         }
     }
 
@@ -86,6 +95,7 @@ class CallRecorderService : Service() {
             } else {
                 recording = true
                 callStartedAt = System.currentTimeMillis()
+                RecorderStatus.started(callStartedAt)
                 notify("Recording call")
             }
         } catch (t: Throwable) {
@@ -97,6 +107,7 @@ class CallRecorderService : Service() {
     private fun stopRecording() {
         val svc = ShizukuManager.service
         recording = false
+        RecorderStatus.stopped()
         val result = runCatching { svc?.stop() }.getOrNull()
         Log.i(TAG, "stop result: $result")
         currentFile?.let { f ->
@@ -111,6 +122,7 @@ class CallRecorderService : Service() {
                     val ok = com.koel.app.data.Exporter.export(this, finalFile)
                     Log.i(TAG, "export to Downloads/Koel: $ok")
                 }
+                RecorderStatus.saved()
             }
         }
         currentFile = null
@@ -127,7 +139,12 @@ class CallRecorderService : Service() {
         return NotificationCompat.Builder(this, CHANNEL)
             .setContentTitle("Koel")
             .setContentText(text)
-            .setSmallIcon(R.drawable.ic_mic)
+            .setSmallIcon(R.drawable.ic_stat_koel)
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+                ),
+            )
             .setOngoing(true)
             .build()
     }

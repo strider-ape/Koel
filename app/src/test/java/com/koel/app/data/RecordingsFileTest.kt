@@ -96,4 +96,49 @@ class RecordingsFileTest {
         val byName = Recordings.listIn(dir).associateBy { it.displayName }
         assertEquals(setOf("John Smith", "+919876543210"), byName.keys)
     }
+
+    private fun millis(stamp: String): Long =
+        java.text.SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", java.util.Locale.US).parse(stamp)!!.time
+
+    @Test fun startTimeComesFromTheFileNameNotTheFileTime() {
+        // Before 0.7 the list used the file's time, which is when the call ENDED.
+        val dir = tmp.newFolder("rec")
+        val f = File(dir, "2026-12-14_17-25-35__out__JioHelp__198.m4a").apply { writeText("x") }
+        f.setLastModified(millis("2026-12-14_17-30-00"))
+        val r = Recordings.listIn(dir).single()
+        assertEquals(millis("2026-12-14_17-25-35"), r.startedAt)
+    }
+
+    @Test fun realAudioLengthWinsOverTheEstimate() {
+        val dir = tmp.newFolder("rec")
+        File(dir, "2026-12-14_17-25-35__out__JioHelp__198.m4a").writeText("x")
+        assertEquals(12_034L, Recordings.listIn(dir) { 12_034L }.single().durationMs)
+    }
+
+    @Test fun legacyNamesAndOddNamesStillGetATime() {
+        val dir = tmp.newFolder("rec")
+        File(dir, "2026-10-12_23-27-25__out__JioHelp.m4a").writeText("x")
+        val odd = File(dir, "call.m4a").apply { writeText("x"); setLastModified(millis("2026-01-02_03-04-05")) }
+        val byName = Recordings.listIn(dir).associateBy { it.file.name }
+        assertEquals(millis("2026-10-12_23-27-25"), byName.getValue("2026-10-12_23-27-25__out__JioHelp.m4a").startedAt)
+        assertEquals(odd.lastModified(), byName.getValue("call.m4a").startedAt)
+    }
+
+    @Test fun newestCallFirstByStartTime() {
+        val dir = tmp.newFolder("rec")
+        val older = File(dir, "2026-12-13_10-00-00__in__A__unknown.m4a").apply { writeText("x") }
+        val newer = File(dir, "2026-12-14_09-00-00__in__B__unknown.m4a").apply { writeText("x") }
+        // The older call's file was touched last (e.g. copied back): order must not follow that.
+        newer.setLastModified(millis("2026-12-14_09-05-00"))
+        older.setLastModified(millis("2026-12-14_12-00-00"))
+        assertEquals(listOf("B", "A"), Recordings.listIn(dir).map { it.displayName })
+    }
+
+    @Test fun unreadableLengthIsUnknownNotGuessed() {
+        // A copied file's time says nothing about the call's length: show none rather than a wrong one.
+        val dir = tmp.newFolder("rec")
+        val f = File(dir, "2026-12-14_09-00-00__in__B__unknown.m4a").apply { writeText("x") }
+        f.setLastModified(millis("2026-12-14_11-16-01"))
+        assertNull(Recordings.listIn(dir).single().durationMs)
+    }
 }

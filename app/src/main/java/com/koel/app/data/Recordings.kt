@@ -1,10 +1,13 @@
 package com.koel.app.data
 
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import java.io.File
+import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /** A finished recording on disk. [name] / [number] are null when not known. */
 data class Recording(
@@ -13,7 +16,8 @@ data class Recording(
     val number: String?,
     val incoming: Boolean,
     val startedAt: Long,
-    val durationMs: Long,
+    /** The audio's length, or null when it can't be read (a damaged or unfinished file). */
+    val durationMs: Long?,
 ) {
     val sizeBytes: Long get() = file.length()
 
@@ -28,7 +32,7 @@ data class Recording(
  */
 object Recordings {
 
-    private val stamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US)
+    private val stamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).apply { isLenient = false }
 
     fun dir(context: Context): File =
         File(context.getExternalFilesDir(null), "recordings").apply { mkdirs() }
@@ -60,23 +64,50 @@ object Recordings {
         return if (file.renameTo(target)) target else file
     }
 
-    fun list(context: Context): List<Recording> = listIn(dir(context))
+    /** Newest first. Reads each file's length, so call it off the main thread. */
+    fun list(context: Context): List<Recording> = listIn(dir(context), ::mediaDuration)
 
-    fun listIn(dir: File): List<Recording> =
+    /** [durationOf] gives a file's length in ms, or null when it can't be read. */
+    fun listIn(dir: File, durationOf: (File) -> Long? = { null }): List<Recording> =
         dir.listFiles { f -> f.extension == RecordingName.EXT }
-            ?.sortedByDescending { it.lastModified() }
-            ?.map { it.toRecording() }
+            ?.map { it.toRecording(durationOf) }
+            ?.sortedByDescending { it.startedAt }
             ?: emptyList()
 
-    private fun File.toRecording(): Recording {
+    /** When the call started: the time in the file name, else the file's own time. */
+    fun startedAt(file: File): Long {
+        val text = file.nameWithoutExtension.substringBefore(RecordingName.SEP)
+        val pos = ParsePosition(0)
+        val date = synchronized(stamp) { stamp.parse(text, pos) }
+        return if (date != null && pos.index == text.length) date.time else file.lastModified()
+    }
+
+    private val durations = ConcurrentHashMap<String, Long>()
+
+    /** The audio's own length, read once per file version and then remembered. */
+    fun mediaDuration(file: File): Long? {
+        val key = "${file.path}|${file.lastModified()}|${file.length()}"
+        durations[key]?.let { return it }
+        val ms = runCatching {
+            MediaMetadataRetriever().use {
+                it.setDataSource(file.path)
+                it.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+            }
+        }.getOrNull() ?: return null
+        durations[key] = ms
+        return ms
+    }
+
+    private fun File.toRecording(durationOf: (File) -> Long?): Recording {
         val parts = RecordingName.parse(nameWithoutExtension)
+        val start = startedAt(this)
         return Recording(
             file = this,
             name = parts.name,
             number = parts.number,
             incoming = parts.incoming,
-            startedAt = lastModified(),
-            durationMs = 0,
+            startedAt = start,
+            durationMs = durationOf(this),
         )
     }
 }

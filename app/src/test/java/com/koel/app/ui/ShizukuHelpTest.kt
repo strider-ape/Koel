@@ -34,13 +34,14 @@ class ShizukuHelpTest {
         assertNull(ShizukuHelp.card(State.FAILED)) // the status card shows the error message
     }
 
-    @Test fun statusIsPlainWordsForEveryState() {
+    @Test fun labelIsPlainWordsForEveryState() {
         for (s in State.entries) {
-            val text = ShizukuHelp.status(s)
-            assertTrue(text.startsWith("Shizuku: "))
+            val text = ShizukuHelp.label(s)
+            assertTrue(text.isNotBlank())
             assertFalse("raw enum name shown for $s", text.contains(s.name))
         }
-        assertEquals("Shizuku: not installed", ShizukuHelp.status(State.NOT_INSTALLED))
+        assertEquals("Not installed", ShizukuHelp.label(State.NOT_INSTALLED))
+        assertEquals("Connected", ShizukuHelp.label(State.READY))
     }
 
     @Test fun onSwitchIsNeverGreyedOut() {

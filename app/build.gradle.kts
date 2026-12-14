@@ -61,7 +61,10 @@ dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.material3:material3")
+    // Pinned above the BOM's 1.4.0: 1.5.0 has Material 3 Expressive (shapes, floating
+    // toolbar, motion) and needs only Compose 1.12, which this BOM has.
+    implementation("androidx.compose.material3:material3:1.5.0")
+    implementation("androidx.graphics:graphics-shapes:1.0.1")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")

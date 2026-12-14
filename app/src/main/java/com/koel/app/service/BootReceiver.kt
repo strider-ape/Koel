@@ -35,7 +35,7 @@ class BootReceiver : BroadcastReceiver() {
         val n = NotificationCompat.Builder(context, CHANNEL)
             .setContentTitle("Koel: recording paused")
             .setContentText("Phone restarted. Tap to restart Shizuku and resume recording.")
-            .setSmallIcon(R.drawable.ic_mic)
+            .setSmallIcon(R.drawable.ic_stat_koel)
             .setContentIntent(tap)
             .setAutoCancel(true)
             .build()

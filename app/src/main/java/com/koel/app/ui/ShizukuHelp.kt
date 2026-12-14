@@ -39,14 +39,14 @@ object ShizukuHelp {
         else -> SwitchUi(enabled = false, hint = "Needs Shizuku ready first.")
     }
 
-    /** One line for the status card. */
-    fun status(state: State): String = when (state) {
-        State.NOT_INSTALLED -> "Shizuku: not installed"
-        State.NOT_RUNNING -> "Shizuku: not running"
-        State.NEEDS_PERMISSION -> "Shizuku: needs permission"
-        State.BINDING -> "Shizuku: connecting…"
-        State.READY -> "Shizuku: ready"
-        State.FAILED -> "Shizuku: error"
+    /** Shizuku's state in a few words, for Settings. */
+    fun label(state: State): String = when (state) {
+        State.NOT_INSTALLED -> "Not installed"
+        State.NOT_RUNNING -> "Not running"
+        State.NEEDS_PERMISSION -> "Needs your permission"
+        State.BINDING -> "Connecting…"
+        State.READY -> "Connected"
+        State.FAILED -> "Can't connect"
     }
 
     /** The help card with a button, or null when there is nothing for the user to do. */
