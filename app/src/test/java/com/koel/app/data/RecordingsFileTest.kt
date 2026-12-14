@@ -1,0 +1,99 @@
+package com.koel.app.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+/** Real files on disk: the same steps CallRecorderService takes for a call. */
+class RecordingsFileTest {
+
+    @get:Rule val tmp = TemporaryFolder()
+
+    /** Start of a call: provisional file, audio written, then labelled from the call log. */
+    private fun recordCall(dir: File, info: CallInfo?): File {
+        val provisional = Recordings.newFileIn(dir, null, null, incoming = true)
+        provisional.writeBytes(ByteArray(2048) { 1 })
+        return Recordings.finalize(provisional, info)
+    }
+
+    @Test fun issue1PersianContactIsSavedAndListedCorrectly() {
+        val dir = tmp.newFolder("recordings")
+        val saved = recordCall(dir, CallInfo("+98 912 345 6789", "علی رضایی", incoming = true))
+
+        assertTrue(saved.exists())
+        assertTrue("file name: ${saved.name}", saved.name.contains("علی رضایی"))
+        assertEquals(2048, saved.length())
+
+        val listed = Recordings.listIn(dir).single()
+        assertEquals("علی رضایی", listed.displayName)
+        assertEquals("+989123456789", listed.number)
+        assertTrue(listed.incoming)
+    }
+
+    @Test fun everyScriptSurvivesTheDisk() {
+        val names = listOf(
+            "علی رضایی", "مهدی‌زاده", "محمد عبدالله", "દીપ ગિરિ", "ક્ષિતિજ", "राजेश कुमार",
+            "王小明", "김민수", "Дмитрий", "שרה כהן", "Mom ❤️", "John Smith",
+        )
+        for ((i, name) in names.withIndex()) {
+            val dir = tmp.newFolder("d$i")
+            recordCall(dir, CallInfo("12345", name, incoming = false))
+            val r = Recordings.listIn(dir).single()
+            assertEquals(name, r.displayName)
+            assertFalse(r.incoming)
+        }
+    }
+
+    @Test fun longestNamesCanBeCreatedOnDisk() {
+        val dir = tmp.newFolder("long")
+        val huge = listOf(
+            "ગિરિરાજ ".repeat(80), "مهدی‌زاده ".repeat(80), "𝔸".repeat(300),
+            "👨‍👩‍👧".repeat(80),
+        )
+        for ((i, name) in huge.withIndex()) {
+            val sub = File(dir, "$i").apply { mkdirs() }
+            val saved = recordCall(sub, CallInfo("+" + "9".repeat(60), name, incoming = true))
+            assertTrue("renamed: ${saved.name}", saved.name.contains("__in__") && !saved.name.contains("unknown"))
+            assertTrue(RecordingName.utf8Length(saved.name) <= 255)
+            val r = Recordings.listIn(sub).single()
+            assertTrue(name.trim().startsWith(r.displayName))
+        }
+    }
+
+    @Test fun unknownCallerKeepsNumber() {
+        val dir = tmp.newFolder("rec")
+        recordCall(dir, CallInfo("+91 98765 43210", null, incoming = true))
+        val r = Recordings.listIn(dir).single()
+        assertNull(r.name)
+        assertEquals("+919876543210", r.displayName)
+    }
+
+    @Test fun noCallLogLeavesProvisionalFile() {
+        val dir = tmp.newFolder("rec")
+        recordCall(dir, null)
+        assertEquals("Unknown", Recordings.listIn(dir).single().displayName)
+    }
+
+    @Test fun finalizeNeverOverwritesAnotherRecording() {
+        val dir = tmp.newFolder("rec")
+        val info = CallInfo("123", "علی", incoming = true)
+        val first = Recordings.finalize(File(dir, "2026-12-14_10-00-00__in__unknown.m4a").apply { writeText("first") }, info)
+        val second = Recordings.finalize(File(dir, "2026-12-14_10-00-00__in__unknown.m4a").apply { writeText("second") }, info)
+        assertEquals("first", first.readText())
+        assertEquals("second", second.readText())
+        assertEquals(2, dir.listFiles()!!.size)
+    }
+
+    @Test fun oldRecordingsStillList() {
+        val dir = tmp.newFolder("rec")
+        File(dir, "2026-10-12_09-15-00__in__John_Smith.m4a").writeText("x")
+        File(dir, "2026-10-12_09-20-00__out__+919876543210.m4a").writeText("x")
+        val byName = Recordings.listIn(dir).associateBy { it.displayName }
+        assertEquals(setOf("John Smith", "+919876543210"), byName.keys)
+    }
+}

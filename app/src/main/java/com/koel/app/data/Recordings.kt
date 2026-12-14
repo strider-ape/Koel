@@ -6,21 +6,25 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** A finished recording on disk. */
+/** A finished recording on disk. [name] / [number] are null when not known. */
 data class Recording(
     val file: File,
-    val displayName: String,
-    val number: String,
+    val name: String?,
+    val number: String?,
     val incoming: Boolean,
     val startedAt: Long,
     val durationMs: Long,
 ) {
     val sizeBytes: Long get() = file.length()
+
+    /** What the list shows: the contact name, else the number, else "Unknown". */
+    val displayName: String get() = name ?: number ?: "Unknown"
 }
 
 /**
  * Where recordings live and how they are named. Files are kept in the app's own
  * external files dir (no storage permission needed, removed on uninstall).
+ * The file-name format itself is in [RecordingName].
  */
 object Recordings {
 
@@ -31,50 +35,48 @@ object Recordings {
 
     /**
      * Builds a pending file for a call. [contactName] may be null (unknown number).
-     * Duration is appended by renaming on stop, so the name is provisional here.
+     * The final name is set by [finalize] once the call log says who it was.
      */
-    fun newFile(context: Context, number: String?, contactName: String?, incoming: Boolean): File {
-        val who = (contactName ?: number ?: "unknown").sanitize()
-        val dir = if (incoming) "in" else "out"
-        val name = "${stamp.format(Date())}__${dir}__${who}.m4a"
-        return File(dir(context), name)
+    fun newFile(context: Context, number: String?, contactName: String?, incoming: Boolean): File =
+        newFileIn(dir(context), number, contactName, incoming)
+
+    fun newFileIn(dir: File, number: String?, contactName: String?, incoming: Boolean): File {
+        val time = synchronized(stamp) { stamp.format(Date()) }
+        return File(dir, RecordingName.build(time, incoming, contactName, number))
     }
 
     /**
      * Renames a provisional recording to its final name once the call is known.
      * Keeps the original timestamp prefix; returns the new file (or the old one on failure).
+     * Never overwrites another recording.
      */
     fun finalize(file: File, info: CallInfo?): File {
         if (info == null) return file
-        val timePart = file.nameWithoutExtension.substringBefore("__")
-            .ifBlank { stamp.format(Date(file.lastModified())) }
-        val dir = if (info.incoming) "in" else "out"
-        val who = (info.name ?: info.number ?: "unknown").sanitize()
-        val target = File(file.parentFile, "${timePart}__${dir}__${who}.m4a")
+        val timePart = file.nameWithoutExtension.substringBefore(RecordingName.SEP)
+            .ifBlank { synchronized(stamp) { stamp.format(Date(file.lastModified())) } }
+        val target = File(file.parentFile, RecordingName.build(timePart, info.incoming, info.name, info.number))
+        if (target == file) return file
+        if (target.exists()) return file
         return if (file.renameTo(target)) target else file
     }
 
-    fun list(context: Context): List<Recording> =
-        dir(context).listFiles { f -> f.extension == "m4a" }
+    fun list(context: Context): List<Recording> = listIn(dir(context))
+
+    fun listIn(dir: File): List<Recording> =
+        dir.listFiles { f -> f.extension == RecordingName.EXT }
             ?.sortedByDescending { it.lastModified() }
             ?.map { it.toRecording() }
             ?: emptyList()
 
     private fun File.toRecording(): Recording {
-        // name: yyyy-MM-dd_HH-mm-ss__in__Name.m4a
-        val parts = nameWithoutExtension.split("__")
-        val incoming = parts.getOrNull(1) == "in"
-        val who = parts.getOrNull(2)?.replace('_', ' ') ?: "Unknown"
+        val parts = RecordingName.parse(nameWithoutExtension)
         return Recording(
             file = this,
-            displayName = who,
-            number = who,
-            incoming = incoming,
+            name = parts.name,
+            number = parts.number,
+            incoming = parts.incoming,
             startedAt = lastModified(),
             durationMs = 0,
         )
     }
-
-    private fun String.sanitize(): String =
-        replace(Regex("[^A-Za-z0-9+._-]"), "_").take(40).ifBlank { "unknown" }
 }

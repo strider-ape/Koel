@@ -204,10 +204,15 @@ class MainActivity : ComponentActivity() {
         val fmt = remember { SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()) }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
+                // The name is wrapped in a first-strong isolate (FSI ... PDI) so a right-to-left
+                // name (Persian, Arabic, Urdu) keeps its own order and doesn't flip the arrow.
                 Text(
-                    (if (r.incoming) "↓ " else "↑ ") + r.displayName,
+                    (if (r.incoming) "↓ " else "↑ ") + "\u2068${r.displayName}\u2069",
                     fontWeight = FontWeight.Medium,
                 )
+                if (r.name != null && r.number != null) {
+                    Text("\u2068${r.number}\u2069", style = MaterialTheme.typography.bodySmall)
+                }
                 Text(
                     "${fmt.format(Date(r.startedAt))}  ·  ${r.sizeBytes / 1024} KB",
                     style = MaterialTheme.typography.bodySmall,
