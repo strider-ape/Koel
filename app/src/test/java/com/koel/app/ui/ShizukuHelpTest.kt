@@ -43,6 +43,31 @@ class ShizukuHelpTest {
         assertEquals("Shizuku: not installed", ShizukuHelp.status(State.NOT_INSTALLED))
     }
 
+    @Test fun onSwitchIsNeverGreyedOut() {
+        // Reported: the switch looked disabled right after granting Shizuku (state BINDING).
+        for (s in State.entries) {
+            assertTrue("ON switch disabled in $s", ShizukuHelp.autoRecordSwitch(s, on = true).enabled)
+        }
+    }
+
+    @Test fun offSwitchCanBeTurnedOnOnlyWhenReady() {
+        for (s in State.entries) {
+            assertEquals("OFF switch in $s", s == State.READY, ShizukuHelp.autoRecordSwitch(s, on = false).enabled)
+        }
+    }
+
+    @Test fun switchHintSaysWhatIsGoingOn() {
+        assertNull(ShizukuHelp.autoRecordSwitch(State.READY, on = true).hint)
+        assertNull(ShizukuHelp.autoRecordSwitch(State.READY, on = false).hint)
+        assertEquals("Connecting to Shizuku…", ShizukuHelp.autoRecordSwitch(State.BINDING, on = true).hint)
+        assertEquals("Connecting to Shizuku…", ShizukuHelp.autoRecordSwitch(State.BINDING, on = false).hint)
+        assertEquals(
+            "On, but calls can't be recorded until Shizuku is ready.",
+            ShizukuHelp.autoRecordSwitch(State.NOT_RUNNING, on = true).hint,
+        )
+        assertEquals("Needs Shizuku ready first.", ShizukuHelp.autoRecordSwitch(State.NOT_INSTALLED, on = false).hint)
+    }
+
     @Test fun playStoreLinksTryPlayStoreThenAnyStoreThenTheWeb() {
         val pkg = "moe.shizuku.privileged.api"
         assertEquals(

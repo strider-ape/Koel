@@ -58,6 +58,11 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         ShizukuManager.refresh()
+        // The switch is saved in prefs, but the call watcher dies with the app process
+        // (force stop, HyperOS memory cleaning). Bring it back whenever Koel is opened.
+        // Done here, in the foreground, because Android 12+ blocks starting a foreground
+        // service from the background.
+        if (com.koel.app.data.Prefs(this).autoRecord) CallRecorderService.start(this)
     }
 
     private fun openShizuku() {
@@ -125,7 +130,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val ready = state == ShizukuManager.State.READY
+                val switchUi = ShizukuHelp.autoRecordSwitch(state, watching)
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
                         Row(
@@ -133,7 +138,7 @@ class MainActivity : ComponentActivity() {
                             trailing = {
                                 Switch(
                                     checked = watching,
-                                    enabled = ready,
+                                    enabled = switchUi.enabled,
                                     onCheckedChange = {
                                         watching = it
                                         prefs.autoRecord = it
@@ -143,10 +148,7 @@ class MainActivity : ComponentActivity() {
                                 )
                             },
                         )
-                        if (!ready) Text(
-                            "Needs Shizuku ready first.",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
+                        switchUi.hint?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         Spacer(Modifier.height(12.dp))
                         Row(
                             "Enhance audio quality",

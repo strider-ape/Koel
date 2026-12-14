@@ -24,6 +24,21 @@ object ShizukuHelp {
         Link("https://play.google.com/store/apps/details?id=$pkg", null),
     )
 
+    /** How the Auto-record switch looks: whether it can be tapped, and the line under it. */
+    data class SwitchUi(val enabled: Boolean, val hint: String?)
+
+    /**
+     * An ON switch can always be turned off, whatever Shizuku is doing, so it never looks
+     * "disabled" while Shizuku connects. An OFF switch can be turned on only once Shizuku is ready.
+     */
+    fun autoRecordSwitch(state: State, on: Boolean): SwitchUi = when {
+        state == State.READY -> SwitchUi(enabled = true, hint = null)
+        on && state == State.BINDING -> SwitchUi(enabled = true, hint = "Connecting to Shizuku…")
+        on -> SwitchUi(enabled = true, hint = "On, but calls can't be recorded until Shizuku is ready.")
+        state == State.BINDING -> SwitchUi(enabled = false, hint = "Connecting to Shizuku…")
+        else -> SwitchUi(enabled = false, hint = "Needs Shizuku ready first.")
+    }
+
     /** One line for the status card. */
     fun status(state: State): String = when (state) {
         State.NOT_INSTALLED -> "Shizuku: not installed"

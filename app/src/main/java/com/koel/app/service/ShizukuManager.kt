@@ -4,7 +4,9 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.util.Log
 import com.koel.app.BuildConfig
 import com.koel.app.IRecorderService
@@ -38,6 +40,8 @@ object ShizukuManager {
         private set
 
     private const val PERMISSION_REQUEST_CODE = 4711
+    private const val RECONNECT_DELAY_MS = 2_000L
+    private val main = Handler(Looper.getMainLooper())
 
     private val userServiceArgs by lazy {
         Shizuku.UserServiceArgs(
@@ -64,7 +68,11 @@ object ShizukuManager {
 
         override fun onServiceDisconnected(name: ComponentName?) {
             service = null
+            Log.w(TAG, "user service disconnected; reconnecting")
             if (_state.value == State.READY) _state.value = State.BINDING
+            // Without this the state stayed BINDING until the app was reopened, and calls in
+            // between were not recorded. The delay avoids a tight loop if it keeps dying.
+            main.postDelayed({ refresh() }, RECONNECT_DELAY_MS)
         }
     }
 

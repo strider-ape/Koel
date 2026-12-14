@@ -6,6 +6,7 @@ import android.os.Process
 import android.util.Log
 import com.koel.app.IRecorderService
 import java.io.FileDescriptor
+import kotlin.system.exitProcess
 
 /**
  * The body of the Shizuku user service. This class is instantiated INSIDE a process
@@ -49,9 +50,16 @@ class RecorderService(context: Context) : IRecorderService.Stub() {
 
     override fun isRecording(): Boolean = recorder?.isRecording() == true
 
+    /**
+     * Called by Shizuku when Koel unbinds or its process dies. Shizuku expects this to end
+     * the process: without exiting, every Koel restart left one more shell-user process
+     * running until the phone rebooted.
+     */
     override fun destroy() {
+        Log.i(TAG, "destroy: stopping and exiting")
         runCatching { recorder?.stop() }
         recorder = null
+        exitProcess(0)
     }
 
     companion object {
