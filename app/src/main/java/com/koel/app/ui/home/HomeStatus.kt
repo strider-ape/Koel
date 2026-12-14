@@ -1,6 +1,7 @@
 package com.koel.app.ui.home
 
 import com.koel.app.service.ShizukuManager.State
+import com.koel.app.ui.setup.SetupHelp.Topic
 
 /** What Home shows: one look for the big shape, a title, a line of help, and at most one action. */
 object HomeStatus {
@@ -15,6 +16,9 @@ object HomeStatus {
         val subtitle: String,
         val action: Action? = null,
         val actionLabel: String? = null,
+        /** A "how do I…" link under the button. */
+        val help: Topic? = null,
+        val helpLabel: String? = null,
     )
 
     /**
@@ -32,21 +36,25 @@ object HomeStatus {
             Look.ATTENTION, "Needs Shizuku",
             "Koel records calls through the free Shizuku app.",
             Action.GET_SHIZUKU, "Get Shizuku",
+            Topic.WHAT_IS_SHIZUKU, "What's Shizuku?",
         )
         shizuku == State.NOT_RUNNING -> Ui(
             Look.ATTENTION, if (autoRecord) "Paused" else "Start Shizuku",
             "Shizuku isn't running. It needs starting again after every phone restart.",
             Action.OPEN_SHIZUKU, "Open Shizuku",
+            Topic.START_SHIZUKU, "How to start it",
         )
         shizuku == State.NEEDS_PERMISSION -> Ui(
             Look.ATTENTION, "Allow Koel",
             "Shizuku has to let Koel record calls.",
             Action.ALLOW_SHIZUKU, "Allow in Shizuku",
+            Topic.ALLOW_IN_SHIZUKU, "Shizuku won't allow it?",
         )
         shizuku == State.FAILED -> Ui(
             Look.ATTENTION, "Can't reach Shizuku",
             "Check that Shizuku is running, then try again.",
             Action.TRY_AGAIN, "Try again",
+            Topic.START_SHIZUKU, "How to start it",
         )
         shizuku == State.BINDING -> Ui(Look.CONNECTING, "Connecting", "Connecting to Shizuku…")
         !autoRecord -> Ui(Look.OFF, "Off", "Calls aren't being recorded.", Action.TURN_ON, "Turn on")

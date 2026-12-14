@@ -63,28 +63,49 @@ fun heroColors(look: Look): Pair<Color, Color> {
 /**
  * Home's big shape. It morphs from one Material shape to the next when Koel's state
  * changes, turns slowly while listening, and breathes while a call is recorded.
- * With animations turned off in the phone's settings, it only changes shape.
+ */
+@Composable
+fun MorphingHero(look: Look, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) =
+    MorphingShape(
+        shape = shapeOf(look),
+        color = heroColors(look).first,
+        degreesPerSecond = degreesPerSecond(look),
+        breathe = look == Look.RECORDING,
+        modifier = modifier,
+        content = content,
+    )
+
+/**
+ * A Material shape that morphs into the next one when [shape] changes, turns at
+ * [degreesPerSecond] and, if [breathe], gently grows and shrinks. With animations turned
+ * off in the phone's settings, it only changes shape.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun MorphingHero(look: Look, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
-    val target = shapeOf(look)
-    var from by remember { mutableStateOf(target) }
-    var to by remember { mutableStateOf(target) }
+fun MorphingShape(
+    shape: RoundedPolygon,
+    color: Color,
+    degreesPerSecond: Float,
+    breathe: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    var from by remember { mutableStateOf(shape) }
+    var to by remember { mutableStateOf(shape) }
     val progress = remember { Animatable(1f) }
     val spring = MaterialTheme.motionScheme.slowSpatialSpec<Float>()
-    LaunchedEffect(target) {
-        if (target !== to) {
+    LaunchedEffect(shape) {
+        if (shape !== to) {
             from = to
-            to = target
+            to = shape
             progress.snapTo(0f)
             progress.animateTo(1f, spring)
         }
     }
     val morph = remember(from, to) { Morph(from, to) }
 
-    val color by animateColorAsState(heroColors(look).first, MaterialTheme.motionScheme.slowEffectsSpec())
-    val speed by animateFloatAsState(degreesPerSecond(look), MaterialTheme.motionScheme.slowEffectsSpec())
+    val fill by animateColorAsState(color, MaterialTheme.motionScheme.slowEffectsSpec())
+    val speed by animateFloatAsState(degreesPerSecond, MaterialTheme.motionScheme.slowEffectsSpec())
     val context = LocalContext.current
     val animate = remember {
         Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
@@ -103,16 +124,17 @@ fun MorphingHero(look: Look, modifier: Modifier = Modifier, content: @Composable
             last = now
         }
     }
-    val breathe = if (look == Look.RECORDING && animate) 1f + 0.03f * sin(seconds * 2.4f) else 1f
 
     val path = remember { Path() }
     val matrix = remember { Matrix() }
     Box(modifier, contentAlignment = Alignment.Center) {
         Canvas(
             Modifier.matchParentSize().graphicsLayer {
+                // Read here, in the layer, so turning redraws without recomposing.
+                val scale = if (breathe && animate) 1f + 0.03f * sin(seconds * 2.4f) else 1f
                 rotationZ = angle
-                scaleX = breathe
-                scaleY = breathe
+                scaleX = scale
+                scaleY = scale
             },
         ) {
             path.rewind()
@@ -120,7 +142,7 @@ fun MorphingHero(look: Look, modifier: Modifier = Modifier, content: @Composable
             matrix.reset()
             matrix.scale(size.width, size.height)
             path.transform(matrix)
-            drawPath(path, color)
+            drawPath(path, fill)
         }
         content()
     }

@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.koel.app.R
 import com.koel.app.service.ShizukuManager.State
 import com.koel.app.ui.ShizukuHelp
+import com.koel.app.ui.setup.SetupHelp
 
 /** Settings, grouped the Expressive way: rounded groups of rows with small gaps. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -80,7 +81,7 @@ fun SettingsScreen(
         }
         Group("About") {
             item(0, 2) { LinkRow("Koel $version", "Source code and help on GitHub") { onOpenUrl(GITHUB) } }
-            item(1, 2) { LinkRow("Setup guide", "Shizuku, wireless debugging and restarts") { onOpenUrl("$GITHUB/blob/main/SETUP.md") } }
+            item(1, 2) { LinkRow("Setup guide", "Shizuku, wireless debugging and restarts") { onOpenUrl(SetupHelp.GUIDE_URL) } }
         }
     }
 }

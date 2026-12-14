@@ -29,11 +29,14 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +51,8 @@ import com.koel.app.ui.KoelMark
 import com.koel.app.ui.TimeText
 import com.koel.app.ui.home.HomeStatus.Look
 import com.koel.app.ui.isolate
+import com.koel.app.ui.setup.HelpSheet
+import com.koel.app.ui.setup.SetupHelp
 import kotlinx.coroutines.delay
 
 /**
@@ -67,7 +72,10 @@ fun HomeScreen(
     onAction: (HomeStatus.Action) -> Unit,
     onPlay: (Recording) -> Unit,
     onOpen: (Recording) -> Unit,
+    onOpenUrl: (String) -> Unit,
 ) {
+    var help by rememberSaveable { mutableStateOf<SetupHelp.Topic?>(null) }
+    help?.let { topic -> HelpSheet(topic, onDismiss = { help = null }, onOpenUrl = onOpenUrl) }
     val latestCard: @Composable () -> Unit = {
         if (latest != null) {
             LatestCall(latest, latest.file.path == playingPath, use24h, onPlay = { onPlay(latest) }, onOpen = { onOpen(latest) })
@@ -93,7 +101,7 @@ fun HomeScreen(
                         Modifier.verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Status(status, onAction, compact = true)
+                        Status(status, onAction, { help = it }, compact = true)
                         if (latest != null) Spacer(Modifier.height(20.dp))
                         latestCard()
                     }
@@ -106,7 +114,7 @@ fun HomeScreen(
                 Spacer(Modifier.weight(1f))
                 Hero(status, recordingSince, side)
                 Spacer(Modifier.height(32.dp))
-                Status(status, onAction, compact = false)
+                Status(status, onAction, { help = it }, compact = false)
                 Spacer(Modifier.weight(1f))
                 latestCard()
                 if (latest != null) Spacer(Modifier.height(16.dp))
@@ -140,7 +148,12 @@ private fun Hero(status: HomeStatus.Ui, recordingSince: Long?, side: Dp) {
 /** What Koel is doing, in words, and the button that fixes it when something is wrong. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun Status(status: HomeStatus.Ui, onAction: (HomeStatus.Action) -> Unit, compact: Boolean) {
+private fun Status(
+    status: HomeStatus.Ui,
+    onAction: (HomeStatus.Action) -> Unit,
+    onHelp: (SetupHelp.Topic) -> Unit,
+    compact: Boolean,
+) {
     val titleStyle = if (compact) MaterialTheme.typography.headlineLargeEmphasized else MaterialTheme.typography.displaySmallEmphasized
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         AnimatedContent(status.title, label = "title") {
@@ -159,6 +172,9 @@ private fun Status(status: HomeStatus.Ui, onAction: (HomeStatus.Action) -> Unit,
                 modifier = Modifier.padding(top = if (compact) 16.dp else 24.dp).heightIn(min = 56.dp),
                 shapes = androidx.compose.material3.ButtonDefaults.shapes(),
             ) { Text(status.actionLabel.orEmpty(), style = MaterialTheme.typography.titleMedium) }
+        }
+        AnimatedVisibility(status.help != null) {
+            TextButton(onClick = { status.help?.let(onHelp) }) { Text(status.helpLabel.orEmpty()) }
         }
     }
 }

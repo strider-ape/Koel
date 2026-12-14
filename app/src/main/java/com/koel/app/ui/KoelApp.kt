@@ -72,6 +72,8 @@ import com.koel.app.ui.home.HomeStatus
 import com.koel.app.ui.library.LibraryScreen
 import com.koel.app.ui.player.PlayerScreen
 import com.koel.app.ui.settings.SettingsScreen
+import com.koel.app.ui.setup.Setup
+import com.koel.app.ui.setup.SetupScreen
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
@@ -84,6 +86,8 @@ enum class Screen { HOME, LIBRARY, SETTINGS, PLAYER }
 interface KoelActions {
     /** Phone, call log and contacts permissions are all granted. */
     val hasAccess: StateFlow<Boolean>
+    /** Android won't ask for them again: [requestAccess] opens Koel's settings page instead. */
+    val accessBlocked: StateFlow<Boolean>
     fun requestAccess()
     fun getShizuku()
     fun openShizuku()
@@ -106,6 +110,7 @@ fun KoelApp(actions: KoelActions) {
     val recordingSince by RecorderStatus.recordingSince.collectAsStateWithLifecycle()
     val saved by RecorderStatus.saved.collectAsStateWithLifecycle()
     val hasAccess by actions.hasAccess.collectAsStateWithLifecycle()
+    val accessBlocked by actions.accessBlocked.collectAsStateWithLifecycle()
     val now by Playback.now.collectAsStateWithLifecycle()
     var autoRecord by remember { mutableStateOf(prefs.autoRecord) }
     var enhance by remember { mutableStateOf(prefs.enhanceAudio) }
@@ -187,125 +192,162 @@ fun KoelApp(actions: KoelActions) {
         actions.setAutoRecord(on)
     }
 
-    Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
-        // Keeps every screen clear of a navigation bar or camera cutout at the side (a phone
-        // on its side); the background still reaches the edges.
-        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
-            // A wide window (a phone on its side) is short: the toolbar goes down the side
-            // there, so the screens keep their height.
-            val wide = maxWidth > maxHeight
-            val navigationBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-            val bottomSpace = if (wide) navigationBar else 96.dp + navigationBar
-            val sideSpace = if (wide) 88.dp else 0.dp
-            val enter = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-            val exit = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-            AnimatedContent(
-                screen,
-                transitionSpec = { fadeIn(enter) togetherWith fadeOut(exit) },
-                label = "screen",
-            ) { s ->
-                Box(Modifier.fillMaxSize().padding(start = if (s == Screen.PLAYER) 0.dp else sideSpace)) {
-                    when (s) {
-                        Screen.HOME -> HomeScreen(
-                            status = HomeStatus.of(shizuku, autoRecord, hasAccess, recordingSince != null),
-                            recordingSince = recordingSince,
-                            latest = recordings?.firstOrNull(),
-                            playingPath = now.path.takeIf { now.playing },
-                            use24h = use24h,
-                            bottomSpace = bottomSpace,
-                            onAction = { action ->
-                                when (action) {
-                                    HomeStatus.Action.ALLOW_ACCESS -> actions.requestAccess()
-                                    HomeStatus.Action.GET_SHIZUKU -> actions.getShizuku()
-                                    HomeStatus.Action.OPEN_SHIZUKU -> actions.openShizuku()
-                                    HomeStatus.Action.ALLOW_SHIZUKU -> ShizukuManager.requestPermission()
-                                    HomeStatus.Action.TRY_AGAIN -> ShizukuManager.refresh()
-                                    HomeStatus.Action.TURN_ON -> setAuto(true)
-                                }
-                            },
-                            onPlay = ::toggle,
-                            onOpen = ::open,
-                        )
-                        Screen.LIBRARY -> LibraryScreen(
-                            recordings = recordings,
-                            now = now,
-                            use24h = use24h,
-                            bottomSpace = bottomSpace,
-                            onOpen = ::open,
-                            onPlay = ::toggle,
-                        )
-                        Screen.PLAYER -> playerRecording?.let { r ->
-                            PlayerScreen(
-                                r = r,
-                                now = now,
-                                use24h = use24h,
-                                onBack = ::back,
-                                onPlayPause = { toggle(r) },
-                                onCall = r.number?.let { n -> { actions.dial(n) } },
-                                onShare = { actions.share(r) },
-                                onDelete = { delete(r) },
-                            )
-                        }
-                        Screen.SETTINGS -> SettingsScreen(
-                            shizuku = shizuku,
-                            shizukuMessage = shizukuMessage,
-                            autoRecord = autoRecord,
-                            enhance = enhance,
-                            export = export,
-                            version = actions.version,
-                            bottomSpace = bottomSpace,
-                            onAutoRecord = ::setAuto,
-                            onEnhance = { enhance = it; prefs.enhanceAudio = it },
-                            onExport = { export = it; prefs.exportToDownloads = it },
-                            onShizukuAction = {
-                                when (it) {
-                                    ShizukuHelp.Action.GET_SHIZUKU -> actions.getShizuku()
-                                    ShizukuHelp.Action.OPEN_SHIZUKU -> actions.openShizuku()
-                                    ShizukuHelp.Action.GRANT_PERMISSION -> ShizukuManager.requestPermission()
-                                }
-                            },
-                            onOpenUrl = actions::openUrl,
-                        )
-                    }
-                }
-            }
+    // First-run setup, until every step is done or it is skipped.
+    var setupDone by remember { mutableStateOf(prefs.setupDone) }
+    fun finishSetup() {
+        prefs.setupDone = true
+        setupDone = true
+    }
+    val setupStep = Setup.current(hasAccess, shizuku, autoRecord)
+    LaunchedEffect(setupDone, setupStep) {
+        if (!setupDone && setupStep == null) finishSetup()
+    }
+    val enter = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val exit = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
 
-            val items: @Composable (vertical: Boolean) -> Unit = { vertical ->
-                ToolbarItem(screen == Screen.HOME, R.drawable.ic_nav_home, "Home", vertical) { screen = Screen.HOME }
-                ToolbarItem(screen == Screen.LIBRARY, R.drawable.ic_nav_library, "Library", vertical) { screen = Screen.LIBRARY }
-                ToolbarItem(screen == Screen.SETTINGS, R.drawable.ic_nav_settings, "Settings", vertical) { screen = Screen.SETTINGS }
-            }
-            if (wide) {
-                AnimatedVisibility(
-                    screen != Screen.PLAYER,
-                    enter = slideInHorizontally { -it * 2 },
-                    exit = slideOutHorizontally { -it * 2 },
-                    modifier = Modifier.align(Alignment.CenterStart),
-                ) {
-                    VerticalFloatingToolbar(
-                        expanded = true,
-                        colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
-                        modifier = Modifier.padding(start = 16.dp),
-                    ) { items(true) }
-                }
+    Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
+        AnimatedContent(
+            setupDone,
+            transitionSpec = { fadeIn(enter) togetherWith fadeOut(exit) },
+            label = "setup",
+        ) { done ->
+            if (!done) {
+                SetupScreen(
+                    // Briefly null as the last step completes, while this fades out.
+                    ui = Setup.of(setupStep ?: Setup.Step.RECORD, shizuku, accessBlocked, shizukuMessage),
+                    onAction = { action ->
+                        when (action) {
+                            Setup.Action.ALLOW_ACCESS -> actions.requestAccess()
+                            Setup.Action.GET_SHIZUKU -> actions.getShizuku()
+                            Setup.Action.OPEN_SHIZUKU -> actions.openShizuku()
+                            Setup.Action.ALLOW_SHIZUKU -> ShizukuManager.requestPermission()
+                            Setup.Action.TRY_AGAIN -> ShizukuManager.refresh()
+                            Setup.Action.TURN_ON -> setAuto(true)
+                        }
+                    },
+                    onSkip = ::finishSetup,
+                    onOpenUrl = actions::openUrl,
+                )
             } else {
-                AnimatedVisibility(
-                    screen != Screen.PLAYER,
-                    enter = slideInVertically { it * 2 },
-                    exit = slideOutVertically { it * 2 },
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                ) {
-                    HorizontalFloatingToolbar(
-                        expanded = true,
-                        colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
-                        modifier = Modifier.navigationBarsPadding().padding(bottom = 16.dp),
-                    ) { items(false) }
+                // Keeps every screen clear of a navigation bar or camera cutout at the side (a phone
+                // on its side); the background still reaches the edges.
+                BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+                    // A wide window (a phone on its side) is short: the toolbar goes down the side
+                    // there, so the screens keep their height.
+                    val wide = maxWidth > maxHeight
+                    val navigationBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    val bottomSpace = if (wide) navigationBar else 96.dp + navigationBar
+                    val sideSpace = if (wide) 88.dp else 0.dp
+                    AnimatedContent(
+                        screen,
+                        transitionSpec = { fadeIn(enter) togetherWith fadeOut(exit) },
+                        label = "screen",
+                    ) { s ->
+                        Box(Modifier.fillMaxSize().padding(start = if (s == Screen.PLAYER) 0.dp else sideSpace)) {
+                            when (s) {
+                                Screen.HOME -> HomeScreen(
+                                    status = HomeStatus.of(shizuku, autoRecord, hasAccess, recordingSince != null),
+                                    recordingSince = recordingSince,
+                                    latest = recordings?.firstOrNull(),
+                                    playingPath = now.path.takeIf { now.playing },
+                                    use24h = use24h,
+                                    bottomSpace = bottomSpace,
+                                    onAction = { action ->
+                                        when (action) {
+                                            HomeStatus.Action.ALLOW_ACCESS -> actions.requestAccess()
+                                            HomeStatus.Action.GET_SHIZUKU -> actions.getShizuku()
+                                            HomeStatus.Action.OPEN_SHIZUKU -> actions.openShizuku()
+                                            HomeStatus.Action.ALLOW_SHIZUKU -> ShizukuManager.requestPermission()
+                                            HomeStatus.Action.TRY_AGAIN -> ShizukuManager.refresh()
+                                            HomeStatus.Action.TURN_ON -> setAuto(true)
+                                        }
+                                    },
+                                    onPlay = ::toggle,
+                                    onOpen = ::open,
+                                    onOpenUrl = actions::openUrl,
+                                )
+                                Screen.LIBRARY -> LibraryScreen(
+                                    recordings = recordings,
+                                    now = now,
+                                    use24h = use24h,
+                                    bottomSpace = bottomSpace,
+                                    onOpen = ::open,
+                                    onPlay = ::toggle,
+                                )
+                                Screen.PLAYER -> playerRecording?.let { r ->
+                                    PlayerScreen(
+                                        r = r,
+                                        now = now,
+                                        use24h = use24h,
+                                        onBack = ::back,
+                                        onPlayPause = { toggle(r) },
+                                        onCall = r.number?.let { n -> { actions.dial(n) } },
+                                        onShare = { actions.share(r) },
+                                        onDelete = { delete(r) },
+                                    )
+                                }
+                                Screen.SETTINGS -> SettingsScreen(
+                                    shizuku = shizuku,
+                                    shizukuMessage = shizukuMessage,
+                                    autoRecord = autoRecord,
+                                    enhance = enhance,
+                                    export = export,
+                                    version = actions.version,
+                                    bottomSpace = bottomSpace,
+                                    onAutoRecord = ::setAuto,
+                                    onEnhance = { enhance = it; prefs.enhanceAudio = it },
+                                    onExport = { export = it; prefs.exportToDownloads = it },
+                                    onShizukuAction = {
+                                        when (it) {
+                                            ShizukuHelp.Action.GET_SHIZUKU -> actions.getShizuku()
+                                            ShizukuHelp.Action.OPEN_SHIZUKU -> actions.openShizuku()
+                                            ShizukuHelp.Action.GRANT_PERMISSION -> ShizukuManager.requestPermission()
+                                        }
+                                    },
+                                    onOpenUrl = actions::openUrl,
+                                )
+                            }
+                        }
+                    }
+
+                    val items: @Composable (vertical: Boolean) -> Unit = { vertical ->
+                        ToolbarItem(screen == Screen.HOME, R.drawable.ic_nav_home, "Home", vertical) { screen = Screen.HOME }
+                        ToolbarItem(screen == Screen.LIBRARY, R.drawable.ic_nav_library, "Library", vertical) { screen = Screen.LIBRARY }
+                        ToolbarItem(screen == Screen.SETTINGS, R.drawable.ic_nav_settings, "Settings", vertical) { screen = Screen.SETTINGS }
+                    }
+                    if (wide) {
+                        AnimatedVisibility(
+                            screen != Screen.PLAYER,
+                            enter = slideInHorizontally { -it * 2 },
+                            exit = slideOutHorizontally { -it * 2 },
+                            modifier = Modifier.align(Alignment.CenterStart),
+                        ) {
+                            VerticalFloatingToolbar(
+                                expanded = true,
+                                colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+                                modifier = Modifier.padding(start = 16.dp),
+                            ) { items(true) }
+                        }
+                    } else {
+                        AnimatedVisibility(
+                            screen != Screen.PLAYER,
+                            enter = slideInVertically { it * 2 },
+                            exit = slideOutVertically { it * 2 },
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        ) {
+                            HorizontalFloatingToolbar(
+                                expanded = true,
+                                colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+                                modifier = Modifier.navigationBarsPadding().padding(bottom = 16.dp),
+                            ) { items(false) }
+                        }
+                    }
+                    SnackbarHost(
+                        snackbar,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomSpace + if (wide) 16.dp else 0.dp),
+                    )
                 }
             }
-            SnackbarHost(
-                snackbar,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomSpace + if (wide) 16.dp else 0.dp),
-            )
         }
     }
 }

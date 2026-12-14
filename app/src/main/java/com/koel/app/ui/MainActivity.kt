@@ -21,6 +21,7 @@ import com.koel.app.data.Prefs
 import com.koel.app.data.Recording
 import com.koel.app.service.CallRecorderService
 import com.koel.app.service.ShizukuManager
+import com.koel.app.ui.setup.Setup
 import com.koel.app.ui.theme.KoelTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +31,8 @@ class MainActivity : ComponentActivity(), KoelActions {
     private val prefs by lazy { Prefs(this) }
     private val _hasAccess = MutableStateFlow(false)
     override val hasAccess: StateFlow<Boolean> = _hasAccess
+    private val _accessBlocked = MutableStateFlow(false)
+    override val accessBlocked: StateFlow<Boolean> = _accessBlocked
 
     override val version: String by lazy {
         packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
@@ -45,6 +48,8 @@ class MainActivity : ComponentActivity(), KoelActions {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         refreshAccess()
+        // Someone updating from an older Koel has already been through setup.
+        if (!prefs.setupDecided) prefs.setupDone = Setup.alreadySetUp(prefs.autoRecord, ACCESS.any(::granted))
         setContent { KoelTheme { KoelApp(this) } }
     }
 
@@ -76,16 +81,20 @@ class MainActivity : ComponentActivity(), KoelActions {
     private fun granted(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
     private fun refreshAccess() {
-        _hasAccess.value = ACCESS.all(::granted)
+        val missing = ACCESS.filterNot(::granted)
+        _hasAccess.value = missing.isEmpty()
+        // Android won't ask again once "don't allow" was chosen twice.
+        _accessBlocked.value = missing.isNotEmpty() && prefs.askedAccess && missing.none(::shouldShowRequestPermissionRationale)
     }
 
     override fun requestAccess() {
-        val missing = ACCESS.filterNot(::granted)
-        if (prefs.askedAccess && missing.none(::shouldShowRequestPermissionRationale)) {
-            // Android won't ask again ("don't allow" twice): only the app's settings page can.
+        refreshAccess()
+        if (_accessBlocked.value) {
+            // Only the app's settings page can grant them now.
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
             return
         }
+        val missing = ACCESS.filterNot(::granted)
         prefs.askedAccess = true
         val ask = missing.toMutableList()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !granted(Manifest.permission.POST_NOTIFICATIONS))

@@ -3,6 +3,7 @@ package com.koel.app.ui.home
 import com.koel.app.service.ShizukuManager.State
 import com.koel.app.ui.home.HomeStatus.Action
 import com.koel.app.ui.home.HomeStatus.Look
+import com.koel.app.ui.setup.SetupHelp.Topic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -67,6 +68,14 @@ class HomeStatusTest {
             assertTrue(ui.title.isNotBlank() && ui.subtitle.isNotBlank())
             assertEquals("label iff action in $s", ui.action != null, ui.actionLabel != null)
             assertTrue("help text ends like a sentence", ui.subtitle.endsWith(".") || ui.subtitle.endsWith("…"))
+            assertEquals("help link iff its label in $s", ui.help != null, ui.helpLabel != null)
         }
+    }
+
+    @Test fun shizukuProblemsLinkToHowToFixThem() {
+        assertEquals(Topic.START_SHIZUKU, of(State.NOT_RUNNING).help)
+        assertEquals(Topic.WHAT_IS_SHIZUKU, of(State.NOT_INSTALLED).help)
+        assertEquals(Topic.ALLOW_IN_SHIZUKU, of(State.NEEDS_PERMISSION).help)
+        assertNull("nothing to explain while listening", of(State.READY).help)
     }
 }
