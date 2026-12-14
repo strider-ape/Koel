@@ -1,7 +1,10 @@
 package com.koel.app.ui
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -58,8 +61,20 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openShizuku() {
-        val intent = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
-        if (intent != null) startActivity(intent)
+        val intent = packageManager.getLaunchIntentForPackage(ShizukuManager.SHIZUKU_PACKAGE)
+        if (intent != null) startActivity(intent) else getShizuku()
+    }
+
+    /** Opens Shizuku's Play Store page (see [ShizukuHelp.playStoreLinks] for the fallbacks). */
+    private fun getShizuku() {
+        for (link in ShizukuHelp.playStoreLinks(ShizukuManager.SHIZUKU_PACKAGE)) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.uri)).setPackage(link.openWith))
+                return
+            } catch (_: ActivityNotFoundException) {
+                // try the next link
+            }
+        }
     }
 
     private fun requestRuntimePermissions() {
@@ -92,28 +107,22 @@ class MainActivity : ComponentActivity() {
             ) {
                 Text("Koel", style = MaterialTheme.typography.headlineMedium)
 
-                StatusCard(state.name, message)
+                StatusCard(ShizukuHelp.status(state), message)
 
-                when (state) {
-                    ShizukuManager.State.NEEDS_PERMISSION ->
-                        Button(onClick = { ShizukuManager.requestPermission() }) {
-                            Text("Grant Shizuku permission")
+                ShizukuHelp.card(state)?.let { help ->
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(help.title, style = MaterialTheme.typography.bodyMedium)
+                            help.body?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                            Button(onClick = {
+                                when (help.action) {
+                                    ShizukuHelp.Action.GET_SHIZUKU -> getShizuku()
+                                    ShizukuHelp.Action.OPEN_SHIZUKU -> openShizuku()
+                                    ShizukuHelp.Action.GRANT_PERMISSION -> ShizukuManager.requestPermission()
+                                }
+                            }) { Text(help.button) }
                         }
-                    ShizukuManager.State.SHIZUKU_MISSING ->
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    "Shizuku isn't running. After a reboot it needs to be started once.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                                Text(
-                                    "Open Shizuku → Start (via wireless debugging), then come back.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                                Button(onClick = { openShizuku() }) { Text("Open Shizuku") }
-                            }
-                        }
-                    else -> {}
+                    }
                 }
 
                 val ready = state == ShizukuManager.State.READY
@@ -190,7 +199,7 @@ class MainActivity : ComponentActivity() {
     private fun StatusCard(state: String, message: String?) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
-                Text("Shizuku: $state", fontWeight = FontWeight.SemiBold)
+                Text(state, fontWeight = FontWeight.SemiBold)
                 if (message != null) {
                     Spacer(Modifier.height(4.dp))
                     Text(message, style = MaterialTheme.typography.bodySmall)

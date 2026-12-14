@@ -10,6 +10,12 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Recording itself happens in the Shizuku shell process, not here. -->
 
+    <!-- Android 11+ hides other apps unless declared: needed to tell whether Shizuku is
+         installed and to open it. -->
+    <queries>
+        <package android:name="moe.shizuku.privileged.api" />
+    </queries>
+
     <application
         android:name=".App"
         android:allowBackup="false"

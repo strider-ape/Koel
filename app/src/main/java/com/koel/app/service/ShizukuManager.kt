@@ -16,14 +16,19 @@ import rikka.shizuku.Shizuku
 /**
  * Owns the Shizuku permission handshake and the bound [IRecorderService].
  *
- * State machine: SHIZUKU_MISSING -> NEEDS_PERMISSION -> BINDING -> READY
+ * State machine: NOT_INSTALLED / NOT_RUNNING -> NEEDS_PERMISSION -> BINDING -> READY
  * (or FAILED with a message).
  */
 object ShizukuManager {
 
-    enum class State { SHIZUKU_MISSING, NEEDS_PERMISSION, BINDING, READY, FAILED }
+    enum class State { NOT_INSTALLED, NOT_RUNNING, NEEDS_PERMISSION, BINDING, READY, FAILED }
 
-    private val _state = MutableStateFlow(State.SHIZUKU_MISSING)
+    /** Package name of the Shizuku app (declared in the manifest's <queries> so we can see it). */
+    const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
+
+    private lateinit var appContext: Context
+
+    private val _state = MutableStateFlow(State.NOT_RUNNING)
     val state: StateFlow<State> = _state
 
     private val _message = MutableStateFlow<String?>(null)
@@ -73,19 +78,32 @@ object ShizukuManager {
         }
     }
 
-    fun init() {
+    fun init(context: Context) {
+        appContext = context.applicationContext
+        _state.value = notRunningState()
         Shizuku.addRequestPermissionResultListener(permissionListener)
         Shizuku.addBinderReceivedListenerSticky { refresh() }
         Shizuku.addBinderDeadListener {
             service = null
-            _state.value = State.SHIZUKU_MISSING
+            _state.value = notRunningState()
         }
     }
+
+    /** True if the Shizuku app is installed (running or not). */
+    fun isInstalled(context: Context): Boolean = try {
+        context.packageManager.getPackageInfo(SHIZUKU_PACKAGE, 0)
+        true
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
+    }
+
+    private fun notRunningState(): State =
+        if (isInstalled(appContext)) State.NOT_RUNNING else State.NOT_INSTALLED
 
     /** Re-evaluates current availability. Safe to call from the UI whenever it resumes. */
     fun refresh() {
         if (!Shizuku.pingBinder()) {
-            _state.value = State.SHIZUKU_MISSING
+            _state.value = notRunningState()
             return
         }
         if (Shizuku.isPreV11()) {
@@ -102,7 +120,7 @@ object ShizukuManager {
 
     fun requestPermission() {
         if (!Shizuku.pingBinder()) {
-            _state.value = State.SHIZUKU_MISSING
+            _state.value = notRunningState()
             return
         }
         Shizuku.requestPermission(PERMISSION_REQUEST_CODE)

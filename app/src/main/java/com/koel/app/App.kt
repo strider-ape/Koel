@@ -6,6 +6,6 @@ import com.koel.app.service.ShizukuManager
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
-        ShizukuManager.init()
+        ShizukuManager.init(this)
     }
 }
