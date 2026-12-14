@@ -4,36 +4,52 @@ import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalFloatingToolbar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,17 +64,21 @@ import com.koel.app.data.Playback
 import com.koel.app.data.Prefs
 import com.koel.app.data.Recording
 import com.koel.app.data.Recordings
+import com.koel.app.data.Waveform
 import com.koel.app.service.RecorderStatus
 import com.koel.app.service.ShizukuManager
 import com.koel.app.ui.home.HomeScreen
 import com.koel.app.ui.home.HomeStatus
 import com.koel.app.ui.library.LibraryScreen
+import com.koel.app.ui.player.PlayerScreen
 import com.koel.app.ui.settings.SettingsScreen
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Screen { HOME, LIBRARY, SETTINGS }
+enum class Screen { HOME, LIBRARY, SETTINGS, PLAYER }
 
 /** What the screens need from the activity: permissions, other apps and the call watcher. */
 interface KoelActions {
@@ -69,6 +89,10 @@ interface KoelActions {
     fun openShizuku()
     fun setAutoRecord(on: Boolean)
     fun openUrl(url: String)
+    /** Offers a recording to another app (messages, mail, Drive). */
+    fun share(r: Recording)
+    /** Opens the phone app with [number] ready to call. */
+    fun dial(number: String)
     val version: String
 }
 
@@ -82,26 +106,81 @@ fun KoelApp(actions: KoelActions) {
     val recordingSince by RecorderStatus.recordingSince.collectAsStateWithLifecycle()
     val saved by RecorderStatus.saved.collectAsStateWithLifecycle()
     val hasAccess by actions.hasAccess.collectAsStateWithLifecycle()
-    val playing by Playback.playing.collectAsStateWithLifecycle()
+    val now by Playback.now.collectAsStateWithLifecycle()
     var autoRecord by remember { mutableStateOf(prefs.autoRecord) }
     var enhance by remember { mutableStateOf(prefs.enhanceAudio) }
     var export by remember { mutableStateOf(prefs.exportToDownloads) }
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
+    var playerPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var playerBack by rememberSaveable { mutableStateOf(Screen.LIBRARY) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     // The list reloads by itself: when a call is saved and whenever Koel comes back on screen.
     var recordings by remember { mutableStateOf<List<Recording>?>(null) }
     var resumes by remember { mutableIntStateOf(0) }
+    var changes by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
         resumes++
         onPauseOrDispose { }
     }
-    LaunchedEffect(saved, resumes) {
-        recordings = withContext(Dispatchers.IO) { Recordings.list(context) }
+    LaunchedEffect(saved, resumes, changes) {
+        val list = withContext(Dispatchers.IO) { Recordings.list(context) }
+        recordings = list
+        withContext(Dispatchers.IO) {
+            Waveform.prune(Waveform.cacheDir(context), list.map { Waveform.key(it.file) }.toSet())
+        }
     }
     val use24h = DateFormat.is24HourFormat(context)
 
-    BackHandler(screen != Screen.HOME) { screen = Screen.HOME }
-    val bottomSpace = 96.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    fun back() {
+        screen = if (screen == Screen.PLAYER) playerBack else Screen.HOME
+    }
+    BackHandler(screen != Screen.HOME, ::back)
+
+    /** Under the name in the playback notification: "Incoming call · Today 6:52 pm". */
+    fun subtitle(r: Recording) = (if (r.incoming) "Incoming call · " else "Outgoing call · ") +
+        TimeText.whenLabel(r.startedAt, System.currentTimeMillis(), use24h)
+
+    fun toggle(r: Recording) = Playback.toggle(r, subtitle(r))
+
+    /** Opens the player on [r] and plays it, unless it is already the one loaded. */
+    fun open(r: Recording) {
+        if (screen != Screen.PLAYER) playerBack = screen
+        playerPath = r.file.path
+        screen = Screen.PLAYER
+        if (now.path != r.file.path) Playback.play(r, subtitle(r))
+    }
+
+    /** Moves [r] to the bin and offers Undo for a few seconds before it is gone for good. */
+    fun delete(r: Recording) {
+        Playback.forget(r.file.path)
+        if (screen == Screen.PLAYER) screen = playerBack
+        scope.launch {
+            val trashed: File? = withContext(Dispatchers.IO) { Recordings.trash(r.file) }
+            if (trashed == null) {
+                snackbar.showSnackbar("Couldn't delete this call")
+                return@launch
+            }
+            changes++
+            snackbar.currentSnackbarData?.dismiss() // an earlier deletion is now final
+            val result = snackbar.showSnackbar(
+                "Call with ${isolate(r.displayName)} deleted",
+                actionLabel = "Undo",
+                duration = SnackbarDuration.Long,
+            )
+            withContext(Dispatchers.IO) {
+                if (result == SnackbarResult.ActionPerformed) Recordings.restore(trashed) else trashed.delete()
+            }
+            if (result == SnackbarResult.ActionPerformed) changes++
+        }
+    }
+
+    // The call shown in the player was deleted elsewhere (or never loaded): go back.
+    val playerRecording = recordings?.firstOrNull { it.file.path == playerPath }
+    LaunchedEffect(screen, recordings, playerRecording) {
+        if (screen == Screen.PLAYER && recordings != null && playerRecording == null) back()
+    }
 
     fun setAuto(on: Boolean) {
         autoRecord = on
@@ -109,7 +188,15 @@ fun KoelApp(actions: KoelActions) {
     }
 
     Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize()) {
+        // Keeps every screen clear of a navigation bar or camera cutout at the side (a phone
+        // on its side); the background still reaches the edges.
+        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+            // A wide window (a phone on its side) is short: the toolbar goes down the side
+            // there, so the screens keep their height.
+            val wide = maxWidth > maxHeight
+            val navigationBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val bottomSpace = if (wide) navigationBar else 96.dp + navigationBar
+            val sideSpace = if (wide) 88.dp else 0.dp
             val enter = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
             val exit = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
             AnimatedContent(
@@ -117,74 +204,121 @@ fun KoelApp(actions: KoelActions) {
                 transitionSpec = { fadeIn(enter) togetherWith fadeOut(exit) },
                 label = "screen",
             ) { s ->
-                when (s) {
-                    Screen.HOME -> HomeScreen(
-                        status = HomeStatus.of(shizuku, autoRecord, hasAccess, recordingSince != null),
-                        recordingSince = recordingSince,
-                        latest = recordings?.firstOrNull(),
-                        playing = playing,
-                        use24h = use24h,
-                        bottomSpace = bottomSpace,
-                        onAction = { action ->
-                            when (action) {
-                                HomeStatus.Action.ALLOW_ACCESS -> actions.requestAccess()
-                                HomeStatus.Action.GET_SHIZUKU -> actions.getShizuku()
-                                HomeStatus.Action.OPEN_SHIZUKU -> actions.openShizuku()
-                                HomeStatus.Action.ALLOW_SHIZUKU -> ShizukuManager.requestPermission()
-                                HomeStatus.Action.TRY_AGAIN -> ShizukuManager.refresh()
-                                HomeStatus.Action.TURN_ON -> setAuto(true)
-                            }
-                        },
-                        onPlay = { Playback.toggle(it.file) },
-                        onOpenLibrary = { screen = Screen.LIBRARY },
-                    )
-                    Screen.LIBRARY -> LibraryScreen(
-                        recordings = recordings,
-                        playing = playing,
-                        use24h = use24h,
-                        bottomSpace = bottomSpace,
-                        onPlay = { Playback.toggle(it.file) },
-                    )
-                    Screen.SETTINGS -> SettingsScreen(
-                        shizuku = shizuku,
-                        shizukuMessage = shizukuMessage,
-                        autoRecord = autoRecord,
-                        enhance = enhance,
-                        export = export,
-                        version = actions.version,
-                        bottomSpace = bottomSpace,
-                        onAutoRecord = ::setAuto,
-                        onEnhance = { enhance = it; prefs.enhanceAudio = it },
-                        onExport = { export = it; prefs.exportToDownloads = it },
-                        onShizukuAction = {
-                            when (it) {
-                                ShizukuHelp.Action.GET_SHIZUKU -> actions.getShizuku()
-                                ShizukuHelp.Action.OPEN_SHIZUKU -> actions.openShizuku()
-                                ShizukuHelp.Action.GRANT_PERMISSION -> ShizukuManager.requestPermission()
-                            }
-                        },
-                        onOpenUrl = actions::openUrl,
-                    )
+                Box(Modifier.fillMaxSize().padding(start = if (s == Screen.PLAYER) 0.dp else sideSpace)) {
+                    when (s) {
+                        Screen.HOME -> HomeScreen(
+                            status = HomeStatus.of(shizuku, autoRecord, hasAccess, recordingSince != null),
+                            recordingSince = recordingSince,
+                            latest = recordings?.firstOrNull(),
+                            playingPath = now.path.takeIf { now.playing },
+                            use24h = use24h,
+                            bottomSpace = bottomSpace,
+                            onAction = { action ->
+                                when (action) {
+                                    HomeStatus.Action.ALLOW_ACCESS -> actions.requestAccess()
+                                    HomeStatus.Action.GET_SHIZUKU -> actions.getShizuku()
+                                    HomeStatus.Action.OPEN_SHIZUKU -> actions.openShizuku()
+                                    HomeStatus.Action.ALLOW_SHIZUKU -> ShizukuManager.requestPermission()
+                                    HomeStatus.Action.TRY_AGAIN -> ShizukuManager.refresh()
+                                    HomeStatus.Action.TURN_ON -> setAuto(true)
+                                }
+                            },
+                            onPlay = ::toggle,
+                            onOpen = ::open,
+                        )
+                        Screen.LIBRARY -> LibraryScreen(
+                            recordings = recordings,
+                            now = now,
+                            use24h = use24h,
+                            bottomSpace = bottomSpace,
+                            onOpen = ::open,
+                            onPlay = ::toggle,
+                        )
+                        Screen.PLAYER -> playerRecording?.let { r ->
+                            PlayerScreen(
+                                r = r,
+                                now = now,
+                                use24h = use24h,
+                                onBack = ::back,
+                                onPlayPause = { toggle(r) },
+                                onCall = r.number?.let { n -> { actions.dial(n) } },
+                                onShare = { actions.share(r) },
+                                onDelete = { delete(r) },
+                            )
+                        }
+                        Screen.SETTINGS -> SettingsScreen(
+                            shizuku = shizuku,
+                            shizukuMessage = shizukuMessage,
+                            autoRecord = autoRecord,
+                            enhance = enhance,
+                            export = export,
+                            version = actions.version,
+                            bottomSpace = bottomSpace,
+                            onAutoRecord = ::setAuto,
+                            onEnhance = { enhance = it; prefs.enhanceAudio = it },
+                            onExport = { export = it; prefs.exportToDownloads = it },
+                            onShizukuAction = {
+                                when (it) {
+                                    ShizukuHelp.Action.GET_SHIZUKU -> actions.getShizuku()
+                                    ShizukuHelp.Action.OPEN_SHIZUKU -> actions.openShizuku()
+                                    ShizukuHelp.Action.GRANT_PERMISSION -> ShizukuManager.requestPermission()
+                                }
+                            },
+                            onOpenUrl = actions::openUrl,
+                        )
+                    }
                 }
             }
 
-            HorizontalFloatingToolbar(
-                expanded = true,
-                colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
-                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
-            ) {
-                ToolbarItem(screen == Screen.HOME, R.drawable.ic_nav_home, "Home") { screen = Screen.HOME }
-                ToolbarItem(screen == Screen.LIBRARY, R.drawable.ic_nav_library, "Library") { screen = Screen.LIBRARY }
-                ToolbarItem(screen == Screen.SETTINGS, R.drawable.ic_nav_settings, "Settings") { screen = Screen.SETTINGS }
+            val items: @Composable (vertical: Boolean) -> Unit = { vertical ->
+                ToolbarItem(screen == Screen.HOME, R.drawable.ic_nav_home, "Home", vertical) { screen = Screen.HOME }
+                ToolbarItem(screen == Screen.LIBRARY, R.drawable.ic_nav_library, "Library", vertical) { screen = Screen.LIBRARY }
+                ToolbarItem(screen == Screen.SETTINGS, R.drawable.ic_nav_settings, "Settings", vertical) { screen = Screen.SETTINGS }
             }
+            if (wide) {
+                AnimatedVisibility(
+                    screen != Screen.PLAYER,
+                    enter = slideInHorizontally { -it * 2 },
+                    exit = slideOutHorizontally { -it * 2 },
+                    modifier = Modifier.align(Alignment.CenterStart),
+                ) {
+                    VerticalFloatingToolbar(
+                        expanded = true,
+                        colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+                        modifier = Modifier.padding(start = 16.dp),
+                    ) { items(true) }
+                }
+            } else {
+                AnimatedVisibility(
+                    screen != Screen.PLAYER,
+                    enter = slideInVertically { it * 2 },
+                    exit = slideOutVertically { it * 2 },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                ) {
+                    HorizontalFloatingToolbar(
+                        expanded = true,
+                        colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+                        modifier = Modifier.navigationBarsPadding().padding(bottom = 16.dp),
+                    ) { items(false) }
+                }
+            }
+            SnackbarHost(
+                snackbar,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomSpace + if (wide) 16.dp else 0.dp),
+            )
         }
     }
 }
 
-/** The selected place shows its name in a filled pill; the others are just icons. */
+/**
+ * The selected place shows its name in a filled pill; the others are just icons. Down the
+ * side ([vertical]) there is no room for names, so the selected place is a filled icon.
+ */
 @Composable
-private fun RowScope.ToolbarItem(selected: Boolean, @DrawableRes icon: Int, label: String, onClick: () -> Unit) {
-    if (selected) {
+private fun ToolbarItem(selected: Boolean, @DrawableRes icon: Int, label: String, vertical: Boolean, onClick: () -> Unit) {
+    if (selected && vertical) {
+        FilledIconButton(onClick = onClick) { Icon(painterResource(icon), contentDescription = label) }
+    } else if (selected) {
         Button(onClick = onClick) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(20.dp))

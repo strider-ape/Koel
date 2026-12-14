@@ -23,7 +23,13 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_ASKED, false)
         set(v) = sp.edit().putBoolean(KEY_ASKED, v).apply()
 
+    /** Playback speed, kept from one call to the next. */
+    var playbackSpeed: Float
+        get() = sp.getFloat(KEY_SPEED, 1f)
+        set(v) = sp.edit().putFloat(KEY_SPEED, v).apply()
+
     companion object {
+        private const val KEY_SPEED = "playback_speed"
         private const val KEY_ASKED = "asked_access"
         private const val KEY_ENHANCE = "enhance_audio"
         private const val KEY_AUTO = "auto_record"

@@ -60,6 +60,55 @@ object TimeText {
     }
 }
 
+/** Labels used around the Library and the player. */
+object CallText {
+
+    /** A day heading in the Library: "Today", "Yesterday", "Monday", "12 December", "12 December 2025". */
+    fun day(
+        at: Long,
+        now: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
+        locale: Locale = Locale.getDefault(),
+    ): String {
+        val then = Instant.ofEpochMilli(at).atZone(zone)
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val days = ChronoUnit.DAYS.between(then.toLocalDate(), today)
+        return when {
+            days == 0L -> "Today"
+            days == 1L -> "Yesterday"
+            days in 2..6 -> DateTimeFormatter.ofPattern("EEEE", locale).format(then)
+            then.year == today.year -> DateTimeFormatter.ofPattern("d MMMM", locale).format(then)
+            else -> DateTimeFormatter.ofPattern("d MMMM yyyy", locale).format(then)
+        }
+    }
+
+    /** The calendar day of [at], for grouping calls under one heading. */
+    fun dayOf(at: Long, zone: ZoneId = ZoneId.systemDefault()): java.time.LocalDate =
+        Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
+
+    /** Time of day: "18:04" or "6:04 pm". */
+    fun clock(
+        at: Long,
+        use24h: Boolean,
+        zone: ZoneId = ZoneId.systemDefault(),
+        locale: Locale = Locale.getDefault(),
+    ): String = DateTimeFormatter.ofPattern(if (use24h) "HH:mm" else "h:mm a", locale)
+        .format(Instant.ofEpochMilli(at).atZone(zone))
+
+    /** "1×", "1.25×", "0.75×". */
+    fun speed(speed: Float): String =
+        java.math.BigDecimal(speed.toString()).stripTrailingZeros().toPlainString() + "×"
+
+    /** The first letter of a name as it is written (a whole syllable or emoji), or null. */
+    fun initial(name: String?, locale: Locale = Locale.getDefault()): String? {
+        val s = name?.trim().orEmpty()
+        if (s.isEmpty()) return null
+        val it = java.text.BreakIterator.getCharacterInstance(locale)
+        it.setText(s)
+        return s.substring(0, it.next()).uppercase(locale)
+    }
+}
+
 /**
  * Wraps a name or number in a first-strong isolate, so a right-to-left name (Persian,
  * Arabic, Urdu) keeps its own order and doesn't pull the text around it along.

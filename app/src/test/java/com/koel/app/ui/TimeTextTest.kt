@@ -61,4 +61,35 @@ class TimeTextTest {
         // Persian users get Persian digits, the same way the rest of their phone shows them.
         assertEquals("۴:۱۲", TimeText.duration(252_000, fa))
     }
+
+    @Test fun dayHeadings() {
+        assertEquals("Today", CallText.day(at(2026, 12, 14, 0, 5), now, zone, en))
+        assertEquals("Yesterday", CallText.day(at(2026, 12, 13, 23, 59), now, zone, en))
+        assertEquals("Thursday", CallText.day(at(2026, 12, 10, 9, 0), now, zone, en))
+        assertEquals("Tuesday", CallText.day(at(2026, 12, 8, 9, 0), now, zone, en)) // 6 days back
+        assertEquals("7 December", CallText.day(at(2026, 12, 7, 9, 0), now, zone, en)) // a week back
+        assertEquals("31 December 2025", CallText.day(at(2025, 12, 31, 9, 0), now, zone, en))
+    }
+
+    @Test fun clockFollowsThePhoneSetting() {
+        val t = at(2026, 12, 14, 18, 4)
+        assertEquals("18:04", CallText.clock(t, true, zone, en))
+        assertEquals("6:04 pm", CallText.clock(t, false, zone, en).lowercase(en))
+    }
+
+    @Test fun speedLabels() {
+        assertEquals("1×", CallText.speed(1f))
+        assertEquals("2×", CallText.speed(2f))
+        assertEquals("1.25×", CallText.speed(1.25f))
+        assertEquals("0.75×", CallText.speed(0.75f))
+    }
+
+    @Test fun initialsKeepWholeLetters() {
+        assertEquals("B", CallText.initial("bhavin", en))
+        assertEquals("م", CallText.initial("مریم", en))
+        assertEquals("ભા", CallText.initial("ભાવિન", en)) // consonant and its vowel sign stay together
+        assertEquals("😀", CallText.initial(" 😀 Joe", en))
+        assertEquals(null, CallText.initial("  ", en))
+        assertEquals(null, CallText.initial(null, en))
+    }
 }

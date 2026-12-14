@@ -2,9 +2,11 @@ package com.koel.app.ui
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -12,9 +14,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import com.koel.app.data.Playback
 import com.koel.app.data.Prefs
+import com.koel.app.data.Recording
 import com.koel.app.service.CallRecorderService
 import com.koel.app.service.ShizukuManager
 import com.koel.app.ui.theme.KoelTheme
@@ -55,9 +59,14 @@ class MainActivity : ComponentActivity(), KoelActions {
         startWatcherIfOn()
     }
 
+    override fun onStart() {
+        super.onStart()
+        Playback.connect(this)
+    }
+
     override fun onStop() {
         super.onStop()
-        Playback.stop() // no player notification yet, so don't keep playing out of sight
+        Playback.disconnect() // a playing call carries on, with its controls in the notification
     }
 
     private fun startWatcherIfOn() {
@@ -103,6 +112,29 @@ class MainActivity : ComponentActivity(), KoelActions {
             } catch (_: ActivityNotFoundException) {
                 // try the next link
             }
+        }
+    }
+
+    override fun share(r: Recording) {
+        val uri = try {
+            FileProvider.getUriForFile(this, "$packageName.files", r.file)
+        } catch (_: IllegalArgumentException) {
+            return
+        }
+        val send = Intent(Intent.ACTION_SEND)
+            .setType("audio/mp4")
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .putExtra(Intent.EXTRA_TITLE, r.displayName)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = ClipData.newRawUri(r.displayName, uri)
+        startActivity(Intent.createChooser(send, null))
+    }
+
+    override fun dial(number: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_DIAL, "tel:${Uri.encode(number)}".toUri()))
+        } catch (_: ActivityNotFoundException) {
+            // no phone app
         }
     }
 

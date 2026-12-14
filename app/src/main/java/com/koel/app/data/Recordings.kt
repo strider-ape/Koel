@@ -82,6 +82,33 @@ object Recordings {
         return if (date != null && pos.index == text.length) date.time else file.lastModified()
     }
 
+    /** Folder inside the recordings folder for deleted calls, until Undo is no longer offered. */
+    const val TRASH = ".trash"
+
+    /** Takes a recording out of the list. Returns where it went, for [restore]; null on failure. */
+    fun trash(file: File): File? {
+        val bin = File(file.parentFile, TRASH).apply { mkdirs() }
+        val target = File(bin, file.name)
+        if (target.exists()) target.delete()
+        return if (file.renameTo(target)) target else null
+    }
+
+    /** Puts a trashed recording back. Null if it can't (one of the same name came back meanwhile). */
+    fun restore(trashed: File): File? {
+        val target = File(trashed.parentFile?.parentFile, trashed.name)
+        if (target.exists()) return null
+        return if (trashed.renameTo(target)) target else null
+    }
+
+    /** Deletes for good whatever is still in the bin (Undo is only offered for a few seconds). */
+    fun emptyTrash(dir: File) {
+        File(dir, TRASH).listFiles()?.forEach { it.delete() }
+    }
+
+    /** Whether [file] is a recording directly in [dir] (not elsewhere via "..", or in the bin). */
+    fun isInside(file: File, dir: File): Boolean =
+        runCatching { file.canonicalFile.parentFile == dir.canonicalFile }.getOrDefault(false)
+
     private val durations = ConcurrentHashMap<String, Long>()
 
     /** The audio's own length, read once per file version and then remembered. */

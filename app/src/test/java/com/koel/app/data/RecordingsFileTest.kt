@@ -141,4 +141,47 @@ class RecordingsFileTest {
         f.setLastModified(millis("2026-12-14_11-16-01"))
         assertNull(Recordings.listIn(dir).single().durationMs)
     }
+
+    @Test fun deletedCallLeavesTheListAndUndoBringsItBack() {
+        val dir = tmp.newFolder("rec")
+        val f = File(dir, "2026-12-14_09-00-00__in__A__unknown.m4a").apply { writeText("audio") }
+        val trashed = Recordings.trash(f)!!
+        assertFalse(f.exists())
+        assertTrue(Recordings.listIn(dir).isEmpty())
+
+        val back = Recordings.restore(trashed)!!
+        assertEquals(f, back)
+        assertEquals("audio", back.readText())
+        assertEquals(listOf("A"), Recordings.listIn(dir).map { it.displayName })
+    }
+
+    @Test fun emptyingTheBinDeletesForGoodAndSparesTheRest() {
+        val dir = tmp.newFolder("rec")
+        val gone = File(dir, "2026-12-14_09-00-00__in__A__unknown.m4a").apply { writeText("x") }
+        val kept = File(dir, "2026-12-14_10-00-00__in__B__unknown.m4a").apply { writeText("x") }
+        Recordings.trash(gone)!!
+        Recordings.emptyTrash(dir)
+        assertTrue(File(dir, Recordings.TRASH).list()!!.isEmpty())
+        assertTrue(kept.exists())
+        assertEquals(listOf("B"), Recordings.listIn(dir).map { it.displayName })
+    }
+
+    @Test fun undoNeverOverwritesACallThatCameBack() {
+        val dir = tmp.newFolder("rec")
+        val f = File(dir, "2026-12-14_09-00-00__in__A__unknown.m4a").apply { writeText("old") }
+        val trashed = Recordings.trash(f)!!
+        f.writeText("new")
+        assertNull(Recordings.restore(trashed))
+        assertEquals("new", f.readText())
+    }
+
+    @Test fun onlyRecordingsInTheFolderCanBePlayed() {
+        val dir = tmp.newFolder("rec")
+        val f = File(dir, "a.m4a").apply { writeText("x") }
+        assertTrue(Recordings.isInside(f, dir))
+        assertTrue(Recordings.isInside(File(dir, "../rec/a.m4a"), dir))
+        assertFalse(Recordings.isInside(File(dir, "../elsewhere.m4a"), dir))
+        assertFalse(Recordings.isInside(File(dir, "${Recordings.TRASH}/a.m4a"), dir))
+        assertFalse(Recordings.isInside(File("/etc/passwd"), dir))
+    }
 }

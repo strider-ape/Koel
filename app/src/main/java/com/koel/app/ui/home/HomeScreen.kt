@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,7 +17,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
@@ -42,48 +46,105 @@ import com.koel.app.R
 import com.koel.app.data.Recording
 import com.koel.app.ui.KoelMark
 import com.koel.app.ui.TimeText
-import com.koel.app.ui.isolate
 import com.koel.app.ui.home.HomeStatus.Look
+import com.koel.app.ui.isolate
 import kotlinx.coroutines.delay
-import java.io.File
 
-/** Home: what Koel is doing right now, the one thing to do about it, and the latest call. */
+/**
+ * Home: what Koel is doing right now, the one thing to do about it, and the latest call.
+ * Stacked when the window is tall; the shape beside the rest when it is wide.
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun HomeScreen(
     status: HomeStatus.Ui,
     recordingSince: Long?,
     latest: Recording?,
-    playing: File?,
+    /** The recording playing right now, if any. */
+    playingPath: String?,
     use24h: Boolean,
     bottomSpace: Dp,
     onAction: (HomeStatus.Action) -> Unit,
     onPlay: (Recording) -> Unit,
-    onOpenLibrary: () -> Unit,
+    onOpen: (Recording) -> Unit,
 ) {
-    Column(
+    val latestCard: @Composable () -> Unit = {
+        if (latest != null) {
+            LatestCall(latest, latest.file.path == playingPath, use24h, onPlay = { onPlay(latest) }, onOpen = { onOpen(latest) })
+        }
+    }
+    BoxWithConstraints(
         Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 24.dp).padding(bottom = bottomSpace),
-        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(
-            "Koel",
-            style = MaterialTheme.typography.titleLargeEmphasized,
-            modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-        )
-        Spacer(Modifier.weight(1f))
-        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val side = minOf(maxWidth * 0.72f, 300.dp)
-            val onShape = heroColors(status.look).second
-            MorphingHero(status.look, Modifier.size(side)) {
-                AnimatedContent(status.look == Look.RECORDING, label = "hero content") { recording ->
-                    if (recording) RecordingClock(recordingSince)
-                    else KoelMark(onShape, Modifier.size(width = side * 0.5f, height = side * 0.5f * 36f / 96f))
+        if (maxWidth > maxHeight) {
+            // Wide (a phone on its side): the shape on the left, the words and the call on the
+            // right, which gets the whole height.
+            Row(Modifier.fillMaxSize()) {
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    Title()
+                    BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                        Hero(status, recordingSince, minOf(maxWidth * 0.8f, maxHeight * 0.9f, 300.dp))
+                    }
+                }
+                Spacer(Modifier.width(24.dp))
+                // Centred when it fits, scrolls when it doesn't (a very short window).
+                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    Column(
+                        Modifier.verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Status(status, onAction, compact = true)
+                        if (latest != null) Spacer(Modifier.height(20.dp))
+                        latestCard()
+                    }
                 }
             }
+        } else {
+            val side = minOf(maxWidth * 0.72f, maxHeight * 0.42f, 300.dp)
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Title()
+                Spacer(Modifier.weight(1f))
+                Hero(status, recordingSince, side)
+                Spacer(Modifier.height(32.dp))
+                Status(status, onAction, compact = false)
+                Spacer(Modifier.weight(1f))
+                latestCard()
+                if (latest != null) Spacer(Modifier.height(16.dp))
+            }
         }
-        Spacer(Modifier.height(32.dp))
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun Title() {
+    Text(
+        "Koel",
+        style = MaterialTheme.typography.titleLargeEmphasized,
+        modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+    )
+}
+
+/** The shape that shows Koel's state, with the bird on it, or the clock while recording. */
+@Composable
+private fun Hero(status: HomeStatus.Ui, recordingSince: Long?, side: Dp) {
+    val onShape = heroColors(status.look).second
+    MorphingHero(status.look, Modifier.size(side)) {
+        AnimatedContent(status.look == Look.RECORDING, label = "hero content") { recording ->
+            if (recording) RecordingClock(recordingSince)
+            else KoelMark(onShape, Modifier.size(width = side * 0.5f, height = side * 0.5f * 36f / 96f))
+        }
+    }
+}
+
+/** What Koel is doing, in words, and the button that fixes it when something is wrong. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun Status(status: HomeStatus.Ui, onAction: (HomeStatus.Action) -> Unit, compact: Boolean) {
+    val titleStyle = if (compact) MaterialTheme.typography.headlineLargeEmphasized else MaterialTheme.typography.displaySmallEmphasized
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
         AnimatedContent(status.title, label = "title") {
-            Text(it, style = MaterialTheme.typography.displaySmallEmphasized, textAlign = TextAlign.Center)
+            Text(it, style = titleStyle, textAlign = TextAlign.Center)
         }
         Spacer(Modifier.height(8.dp))
         Text(
@@ -95,14 +156,9 @@ fun HomeScreen(
         AnimatedVisibility(status.action != null) {
             Button(
                 onClick = { status.action?.let(onAction) },
-                modifier = Modifier.padding(top = 24.dp).heightIn(min = 56.dp),
+                modifier = Modifier.padding(top = if (compact) 16.dp else 24.dp).heightIn(min = 56.dp),
                 shapes = androidx.compose.material3.ButtonDefaults.shapes(),
             ) { Text(status.actionLabel.orEmpty(), style = MaterialTheme.typography.titleMedium) }
-        }
-        Spacer(Modifier.weight(1f))
-        if (latest != null) {
-            LatestCall(latest, latest.file == playing, use24h, onPlay = { onPlay(latest) }, onOpen = onOpenLibrary)
-            Spacer(Modifier.height(16.dp))
         }
     }
 }
@@ -149,7 +205,7 @@ private fun LatestCall(r: Recording, playing: Boolean, use24h: Boolean, onPlay: 
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
-            // Round while stopped, a rounded square while playing (Expressive's shape change).
+            // Round while paused, a rounded square while playing (Expressive's shape change).
             val corner by animateIntAsState(if (playing) 30 else 50, MaterialTheme.motionScheme.fastSpatialSpec(), label = "corner")
             Box {
                 FilledIconButton(
@@ -159,8 +215,8 @@ private fun LatestCall(r: Recording, playing: Boolean, use24h: Boolean, onPlay: 
                     colors = IconButtonDefaults.filledIconButtonColors(),
                 ) {
                     Icon(
-                        painterResource(if (playing) R.drawable.ic_stop else R.drawable.ic_play),
-                        contentDescription = if (playing) "Stop" else "Play",
+                        painterResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play),
+                        contentDescription = if (playing) "Pause" else "Play",
                     )
                 }
             }
