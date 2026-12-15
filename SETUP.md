@@ -96,22 +96,31 @@ only exists after you've opened Shizuku's "Start via computer" screen once; the
 
 ---
 
-## Step 4 — Grant Koel the Shizuku permission
+## Step 4 — Set up Koel
 
-1. Open **Koel**. The status card shows **Shizuku: NEEDS_PERMISSION**.
-2. Tap **Grant Shizuku permission**.
-3. In the Shizuku popup, tap **Allow** (or **Always allow**).
-4. Status flips to **READY**.
+Open **Koel**. The first time, it walks you through three steps, one per screen:
 
-If you still see "manufacturer has limited", **USB debugging (Security settings)** isn't
+1. **Calls and contacts → Continue**, then allow each one Android asks about (phone, call
+   log, contacts, notifications).
+2. **Shizuku.** With Shizuku running (Step 3), this step says **Allow Koel**: tap it, then
+   **Allow** in Shizuku's popup. If Shizuku isn't running yet, the step says **Start Shizuku**;
+   once it runs, the step changes to **Allow Koel** by itself.
+3. **Record every call → Turn on.** This is Step 5.
+
+**Skip** goes straight to Home; Home then shows what is still missing, with the button that
+fixes it.
+
+If you see "manufacturer has limited", **USB debugging (Security settings)** isn't
 active — recheck Step 1, then **replug USB / restart Shizuku** and try again.
 
 ---
 
 ## Step 5 — Turn on recording
 
-- Flip **Auto-record calls** on. Koel now runs a small foreground service that records
-  every call (both sides) and saves `.m4a` files, listed on the main screen.
+- Tap **Turn on** (the last setup step, or on Home). Home now says **Listening**: Koel runs a
+  small foreground service that records every call (both sides) and saves each one as an
+  `.m4a` file when the call ends. They are in the **Library**.
+- To stop, turn off **Settings → Auto-record calls**.
 
 ---
 
@@ -122,7 +131,9 @@ Shizuku stops when the phone restarts, so after a reboot:
 - **Wireless debugging method:** open Shizuku → Start.
 - **Computer method:** re-run the `libshizuku.so` command from Step 3.
 
-Until Shizuku is restarted, Koel can't record. (A future Koel version will remind you.)
+Until Shizuku is restarted, Koel can't record. If recording was on, Koel reminds you with a
+notification right after the phone starts, and Home says **Paused** until Shizuku is running
+again.
 
 ---
 
@@ -142,7 +153,9 @@ HyperOS aggressively stops background apps. Do all of these for **Koel** (and Sh
 | Symptom | Fix |
 |---|---|
 | "Your device manufacturer has limited…" on grant | Enable **USB debugging (Security settings)**, replug USB, restart Shizuku. |
-| Koel stuck on **SHIZUKU_MISSING** | Shizuku service isn't running — do Step 3. |
+| Home says **Needs Shizuku** | Shizuku isn't installed — do Step 2. |
+| Home says **Paused**, **Start Shizuku** or **Can't reach Shizuku** | Shizuku isn't running — do Step 3. |
+| Home says **Allow Koel** | Tap **Allow in Shizuku**, then **Allow** in Shizuku's popup. |
 | Recording file is empty / silent | Your ROM may not expose `VOICE_CALL`; try while **not** on speakerphone. Report your model. |
 | Recording stops after a while | Do Step 7 (battery/autostart). |
 | `INSTALL_FAILED_USER_RESTRICTED` | Enable **Install via USB** in Developer options. |
@@ -151,5 +164,9 @@ HyperOS aggressively stops background apps. Do all of these for **Koel** (and Sh
 
 ## Privacy
 
-Recordings are stored only in Koel's own app storage on the phone and are removed if you
-uninstall. Nothing is uploaded. Know and follow the call-recording laws where you live.
+Recordings are kept in Koel's own storage on the phone, which is removed if you uninstall
+Koel. Unless you turn off **Settings → Save a copy**, each call is also copied to
+**Download/Koel** (or the folder chosen in **Folder for copies**); those copies stay after an
+uninstall, and **Add calls from a folder** brings them back into Koel. **Delete old calls**
+only deletes from Koel's own storage, never the copies. Nothing is uploaded. Know and follow
+the call-recording laws where you live.

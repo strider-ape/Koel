@@ -22,7 +22,8 @@ MainActivity (UI)
 
 - `ShellContext` makes the recording process present itself as `com.android.shell` so the
   audio system accepts the capture (same trick as scrcpy's `FakeContext`).
-- Recordings are saved to the app's external files dir as `.m4a`, named by time/direction/number.
+- Recordings are saved to the app's external files dir as `.m4a`, named by time/direction/number,
+  with a copy in Download/Koel (or a folder chosen in Settings) that stays if Koel is uninstalled.
 
 ## Feasibility — proven on 2026-10-12
 
@@ -57,8 +58,7 @@ too when it's present, so they install over the released app.
 ## On-device setup
 
 1. Install **Shizuku** from the Play Store and start it (via wireless debugging, or ADB).
-2. Open Koel, grant the Shizuku permission, grant phone + notification permissions.
-3. Turn on **Auto-record calls**.
+2. Open Koel and follow its three setup steps: calls and contacts, Shizuku, then **Turn on**.
 
 ## Status
 
@@ -77,6 +77,12 @@ too when it's present, so they install over the released app.
 - [x] Auto-record survives Koel being killed; the recorder reconnects by itself — v0.6
 - [x] "Get Shizuku" opens the Play Store when Shizuku isn't installed — v0.6
 - [x] Signed with a release key (v0.5.0 must be uninstalled once) — v0.6
+- [x] New look: wallpaper colours, dark mode, Material 3 Expressive, Koel's own icon — v0.7
+- [x] Library with waveforms, search and filters; full-screen player with lock-screen controls — v0.7
+- [x] First-run setup, one step per screen, with help for each Shizuku state — v0.7
+- [x] Star calls; delete old calls by themselves (starred calls are kept) — v0.7
+- [x] Choose the folder for copies; bring calls back from it after a reinstall — v0.7
+- [x] Live call timer in the recording notification — v0.7
 - [ ] HyperOS battery/autostart hardening (documented in SETUP.md; in-app helper TODO)
-- [ ] Playback with waveform, enhanced/raw toggle
-- [ ] Later: on-device transcription (Hindi/English), search, encryption, backup
+- [ ] Enhanced/raw toggle in the player
+- [ ] Later: on-device transcription (Hindi/English), encryption
