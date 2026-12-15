@@ -6,6 +6,7 @@ import java.util.Locale
 /** The Library's filter chips. */
 enum class CallFilter(val label: String) {
     ALL("All"),
+    STARRED("Starred"),
     INCOMING("Incoming"),
     OUTGOING("Outgoing"),
     /** Callers not in the phone's contacts, or who hid their number. */
@@ -20,6 +21,7 @@ object LibraryFilter {
 
     fun passes(r: Recording, filter: CallFilter): Boolean = when (filter) {
         CallFilter.ALL -> true
+        CallFilter.STARRED -> r.starred
         CallFilter.INCOMING -> r.incoming
         CallFilter.OUTGOING -> !r.incoming
         CallFilter.UNKNOWN -> r.name == null

@@ -18,6 +18,8 @@ data class Recording(
     val startedAt: Long,
     /** The audio's length, or null when it can't be read (a damaged or unfinished file). */
     val durationMs: Long?,
+    /** Starred calls are kept by [Retention] and listed under the Starred filter. */
+    val starred: Boolean = false,
 ) {
     val sizeBytes: Long get() = file.length()
 
@@ -75,12 +77,23 @@ object Recordings {
             ?: emptyList()
 
     /** When the call started: the time in the file name, else the file's own time. */
-    fun startedAt(file: File): Long {
-        val text = file.nameWithoutExtension.substringBefore(RecordingName.SEP)
+    fun startedAt(file: File): Long = stampOf(file.nameWithoutExtension) ?: file.lastModified()
+
+    /** The time at the start of a recording's name, or null if it doesn't start with one. */
+    private fun stampOf(baseName: String): Long? {
+        val text = baseName.substringBefore(RecordingName.SEP)
         val pos = ParsePosition(0)
         val date = synchronized(stamp) { stamp.parse(text, pos) }
-        return if (date != null && pos.index == text.length) date.time else file.lastModified()
+        return if (date != null && pos.index == text.length) date.time else null
     }
+
+    /**
+     * Whether [name] is a file Koel made: its own extension, the call's time first, and
+     * nothing that could step out of the folder.
+     */
+    fun isRecordingName(name: String): Boolean =
+        name.endsWith(".${RecordingName.EXT}") && !name.startsWith(".") && '/' !in name && '\u0000' !in name &&
+            stampOf(name.removeSuffix(".${RecordingName.EXT}")) != null
 
     /** Folder inside the recordings folder for deleted calls, until Undo is no longer offered. */
     const val TRASH = ".trash"

@@ -57,4 +57,12 @@ class LibraryFilterTest {
         assertTrue(LibraryFilter.apply(all, "bhavin", CallFilter.OUTGOING).isEmpty())
         assertFalse(LibraryFilter.matches(hidden, "1"))
     }
+
+    @Test fun starredShowsOnlyStarredCalls() {
+        val starred = maryam.copy(starred = true)
+        val list = listOf(bhavin, starred, stranger)
+        assertEquals(listOf(starred), LibraryFilter.apply(list, "", CallFilter.STARRED))
+        assertEquals(listOf(starred), LibraryFilter.apply(list, "رضایی", CallFilter.STARRED))
+        assertTrue(LibraryFilter.apply(list, "bhavin", CallFilter.STARRED).isEmpty())
+    }
 }

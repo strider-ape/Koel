@@ -1,5 +1,7 @@
 package com.koel.app.ui
 
+import com.koel.app.data.Importer
+import com.koel.app.data.KeepFor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -34,6 +36,19 @@ class TimeTextTest {
         assertEquals("1 call · 0 s", TimeText.summary(1, 0, en))
         assertEquals("27 calls · 3 h 12 m", TimeText.summary(27, (3 * 60 + 12) * 60_000L, en))
         assertEquals("0 calls", TimeText.summary(0, 0, en))
+        assertEquals("1 call", TimeText.calls(1, en))
+        assertEquals("12 calls", TimeText.calls(12, en))
+    }
+
+    @Test fun whatBringingCallsBackDid() {
+        fun said(added: Int, skipped: Int = 0, failed: Int = 0, keep: KeepFor = KeepFor.FOREVER) =
+            TimeText.imported(Importer.Result(added, skipped, failed), keep, en)
+        assertEquals("Added 5 calls", said(5))
+        assertEquals("Added 1 call", said(1))
+        assertEquals("No new calls in that folder", said(0))
+        assertEquals("Added 3 calls. 2 calls older than 30 days left out", said(3, skipped = 2, keep = KeepFor.MONTH))
+        assertEquals("No calls added. 1 call older than a year left out", said(0, skipped = 1, keep = KeepFor.YEAR))
+        assertEquals("Added 4 calls. 1 call couldn't be copied", said(4, failed = 1))
     }
 
     @Test fun todayAndYesterday() {

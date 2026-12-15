@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -72,6 +73,7 @@ fun LibraryScreen(
     bottomSpace: Dp,
     onOpen: (Recording) -> Unit,
     onPlay: (Recording) -> Unit,
+    onAddFromFolder: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(CallFilter.ALL) }
@@ -105,6 +107,19 @@ fun LibraryScreen(
             recordings == null -> Unit
             recordings.isEmpty() -> item(key = "empty") {
                 Message("Your calls will show up here", "With auto-record on, every call is saved by itself.")
+                // After reinstalling Koel its own folder is empty, but the copies are still there.
+                Column(Modifier.padding(start = 8.dp, top = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Reinstalled Koel? The copies it saved, in Download/Koel or another folder, can come back.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FilledTonalButton(onClick = onAddFromFolder) {
+                        Icon(painterResource(R.drawable.ic_folder_open), contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Add calls from a folder")
+                    }
+                }
             }
             shown.isNullOrEmpty() -> item(key = "none") {
                 Message("No calls match", "Try another name or number, or another filter.")
@@ -229,12 +244,21 @@ private fun CallTile(
                 CallerAvatar(r, 44.dp)
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        isolate(r.displayName),
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            isolate(r.displayName),
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (r.starred) Icon(
+                            painterResource(R.drawable.ic_star),
+                            contentDescription = "Starred",
+                            tint = c.primary,
+                            modifier = Modifier.padding(start = 6.dp).size(16.dp),
+                        )
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             painterResource(if (r.incoming) R.drawable.ic_call_received else R.drawable.ic_call_made),

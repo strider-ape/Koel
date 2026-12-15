@@ -2,6 +2,8 @@ package com.koel.app.ui
 
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -60,10 +62,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.koel.app.R
+import com.koel.app.data.Exporter
+import com.koel.app.data.Importer
+import com.koel.app.data.KeepFor
 import com.koel.app.data.Playback
 import com.koel.app.data.Prefs
 import com.koel.app.data.Recording
 import com.koel.app.data.Recordings
+import com.koel.app.data.Retention
 import com.koel.app.data.Waveform
 import com.koel.app.service.RecorderStatus
 import com.koel.app.service.ShizukuManager
@@ -115,6 +121,9 @@ fun KoelApp(actions: KoelActions) {
     var autoRecord by remember { mutableStateOf(prefs.autoRecord) }
     var enhance by remember { mutableStateOf(prefs.enhanceAudio) }
     var export by remember { mutableStateOf(prefs.exportToDownloads) }
+    var starred by remember { mutableStateOf(prefs.starred) }
+    var keep by remember { mutableStateOf(KeepFor.of(prefs.keepDays)) }
+    var copyFolder by remember { mutableStateOf(prefs.copyFolder) }
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
     var playerPath by rememberSaveable { mutableStateOf<String?>(null) }
     var playerBack by rememberSaveable { mutableStateOf(Screen.LIBRARY) }
@@ -130,6 +139,9 @@ fun KoelApp(actions: KoelActions) {
         onPauseOrDispose { }
     }
     LaunchedEffect(saved, resumes, changes) {
+        // "Delete old calls" first, so the list never shows a call that is about to go.
+        val gone = withContext(Dispatchers.IO) { Retention.apply(context) }
+        gone.forEach { Playback.forget(it.path) }
         val list = withContext(Dispatchers.IO) { Recordings.list(context) }
         recordings = list
         withContext(Dispatchers.IO) {
@@ -137,6 +149,59 @@ fun KoelApp(actions: KoelActions) {
         }
     }
     val use24h = DateFormat.is24HourFormat(context)
+    // What the screens show: the calls with their stars.
+    val calls = remember(recordings, starred) {
+        recordings?.map { if (it.file.name in starred) it.copy(starred = true) else it }
+    }
+
+    fun toggleStar(r: Recording) {
+        starred = if (r.file.name in starred) starred - r.file.name else starred + r.file.name
+        prefs.starred = starred
+    }
+
+    fun setKeep(k: KeepFor) {
+        keep = k
+        prefs.keepDays = k.days
+        changes++ // deletes what is now too old, and reloads
+    }
+
+    // "Folder for copies": Koel checks it can write there, then keeps access to it.
+    val chooseCopyFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { Exporter.canWrite(context, tree) } && Exporter.keepAccess(context, tree)
+            if (!ok) {
+                snackbar.showSnackbar("Koel can't save to that folder")
+                return@launch
+            }
+            if (copyFolder != tree.toString()) Exporter.releaseAccess(context, copyFolder)
+            copyFolder = tree.toString()
+            prefs.copyFolder = copyFolder
+            snackbar.showSnackbar("Copies will be saved to ${Exporter.folderLabel(copyFolder)}")
+        }
+    }
+    fun copyToDownloads() {
+        Exporter.releaseAccess(context, copyFolder)
+        copyFolder = null
+        prefs.copyFolder = null
+    }
+
+    // "Add calls from a folder": the user picks the folder, Koel copies back what it lacks.
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val now = System.currentTimeMillis()
+            // Calls "Delete old calls" would delete straight away aren't brought back.
+            val result = withContext(Dispatchers.IO) {
+                Importer.copyFrom(context, tree) { name ->
+                    Retention.isExpired(name, Recordings.startedAt(File(name)), keep, now, starred)
+                }
+            }
+            if (result != null && result.added > 0) changes++
+            snackbar.showSnackbar(if (result == null) "Couldn't read that folder" else TimeText.imported(result, keep))
+        }
+    }
+    fun addFromFolder() = pickFolder.launch(Exporter.folderUri(copyFolder))
 
     fun back() {
         screen = if (screen == Screen.PLAYER) playerBack else Screen.HOME
@@ -182,9 +247,9 @@ fun KoelApp(actions: KoelActions) {
     }
 
     // The call shown in the player was deleted elsewhere (or never loaded): go back.
-    val playerRecording = recordings?.firstOrNull { it.file.path == playerPath }
-    LaunchedEffect(screen, recordings, playerRecording) {
-        if (screen == Screen.PLAYER && recordings != null && playerRecording == null) back()
+    val playerRecording = calls?.firstOrNull { it.file.path == playerPath }
+    LaunchedEffect(screen, calls, playerRecording) {
+        if (screen == Screen.PLAYER && calls != null && playerRecording == null) back()
     }
 
     fun setAuto(on: Boolean) {
@@ -248,7 +313,7 @@ fun KoelApp(actions: KoelActions) {
                                 Screen.HOME -> HomeScreen(
                                     status = HomeStatus.of(shizuku, autoRecord, hasAccess, recordingSince != null),
                                     recordingSince = recordingSince,
-                                    latest = recordings?.firstOrNull(),
+                                    latest = calls?.firstOrNull(),
                                     playingPath = now.path.takeIf { now.playing },
                                     use24h = use24h,
                                     bottomSpace = bottomSpace,
@@ -267,12 +332,13 @@ fun KoelApp(actions: KoelActions) {
                                     onOpenUrl = actions::openUrl,
                                 )
                                 Screen.LIBRARY -> LibraryScreen(
-                                    recordings = recordings,
+                                    recordings = calls,
                                     now = now,
                                     use24h = use24h,
                                     bottomSpace = bottomSpace,
                                     onOpen = ::open,
                                     onPlay = ::toggle,
+                                    onAddFromFolder = ::addFromFolder,
                                 )
                                 Screen.PLAYER -> playerRecording?.let { r ->
                                     PlayerScreen(
@@ -280,6 +346,7 @@ fun KoelApp(actions: KoelActions) {
                                         now = now,
                                         use24h = use24h,
                                         onBack = ::back,
+                                        onStar = { toggleStar(r) },
                                         onPlayPause = { toggle(r) },
                                         onCall = r.number?.let { n -> { actions.dial(n) } },
                                         onShare = { actions.share(r) },
@@ -292,11 +359,19 @@ fun KoelApp(actions: KoelActions) {
                                     autoRecord = autoRecord,
                                     enhance = enhance,
                                     export = export,
+                                    copyFolder = Exporter.folderLabel(copyFolder),
+                                    copyFolderChosen = copyFolder != null,
+                                    keep = keep,
+                                    expiredBy = { k -> Retention.expired(calls.orEmpty(), k, System.currentTimeMillis(), starred).size },
                                     version = actions.version,
                                     bottomSpace = bottomSpace,
                                     onAutoRecord = ::setAuto,
                                     onEnhance = { enhance = it; prefs.enhanceAudio = it },
                                     onExport = { export = it; prefs.exportToDownloads = it },
+                                    onCopyToDownloads = ::copyToDownloads,
+                                    onChooseCopyFolder = { chooseCopyFolder.launch(Exporter.folderUri(copyFolder)) },
+                                    onKeep = ::setKeep,
+                                    onAddFromFolder = ::addFromFolder,
                                     onShizukuAction = {
                                         when (it) {
                                             ShizukuHelp.Action.GET_SHIZUKU -> actions.getShizuku()

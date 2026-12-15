@@ -29,6 +29,8 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -78,6 +80,7 @@ fun PlayerScreen(
     now: Playback.Now,
     use24h: Boolean,
     onBack: () -> Unit,
+    onStar: () -> Unit,
     onPlayPause: () -> Unit,
     onCall: (() -> Unit)?,
     onShare: () -> Unit,
@@ -120,7 +123,7 @@ fun PlayerScreen(
             val avatar = minOf(maxHeight * 0.4f, 160.dp)
             Row(Modifier.fillMaxSize()) {
                 Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    BackRow(onBack)
+                    BackRow(r.starred, onBack, onStar)
                     Spacer(Modifier.weight(1f))
                     TurningAvatar(r, playing, Modifier.size(avatar))
                     Spacer(Modifier.height(16.dp))
@@ -139,7 +142,7 @@ fun PlayerScreen(
         } else {
             val avatar = minOf(maxWidth * 0.55f, maxHeight * 0.3f, 220.dp)
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                BackRow(onBack)
+                BackRow(r.starred, onBack, onStar)
                 Spacer(Modifier.weight(1f))
                 TurningAvatar(r, playing, Modifier.size(avatar))
                 Spacer(Modifier.height(28.dp))
@@ -153,11 +156,23 @@ fun PlayerScreen(
 }
 
 @Composable
-private fun BackRow(onBack: () -> Unit) {
+private fun BackRow(starred: Boolean, onBack: () -> Unit, onStar: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-        // Lined up with the text below: the icon's own touch area sticks out to the left.
+        // Lined up with the text below: the icons' own touch areas stick out at the sides.
         IconButton(onClick = onBack, modifier = Modifier.offset(x = (-12).dp)) {
             Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Back")
+        }
+        Spacer(Modifier.weight(1f))
+        IconToggleButton(
+            checked = starred,
+            onCheckedChange = { onStar() },
+            colors = IconButtonDefaults.iconToggleButtonColors(checkedContentColor = MaterialTheme.colorScheme.primary),
+            modifier = Modifier.offset(x = 12.dp),
+        ) {
+            Icon(
+                painterResource(if (starred) R.drawable.ic_star else R.drawable.ic_star_border),
+                contentDescription = "Star",
+            )
         }
     }
 }

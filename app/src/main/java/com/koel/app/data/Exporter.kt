@@ -2,26 +2,46 @@ package com.koel.app.data
 
 import android.content.ContentValues
 import android.content.Context
-import android.os.Build
+import android.content.Intent
+import android.net.Uri
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.Log
+import android.webkit.MimeTypeMap
+import androidx.core.net.toUri
 import java.io.File
+import java.io.OutputStream
 
 /**
- * Copies a finished recording into the public Download/Koel folder so it shows up in
- * Files / music players. Uses MediaStore on Android 10+ (no storage permission needed).
+ * Copies a finished recording out of Koel's own folder, so it stays when Koel is
+ * uninstalled and shows up in Files and music players. By default it goes to
+ * Download/Koel (through MediaStore, no permission needed); the user can choose another
+ * folder instead, which Koel then keeps access to.
  */
 object Exporter {
 
     private const val TAG = "Exporter"
     private const val SUBDIR = "Koel"
-    private const val MIME = "audio/mp4"
+    const val DEFAULT_LABEL = "Download/Koel"
 
-    fun export(context: Context, file: File): Boolean = runCatching {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) exportMediaStore(context, file)
-        else exportLegacy(file)
-    }.onFailure { Log.e(TAG, "export failed", it) }.getOrDefault(false)
+    /** The type Android gives .m4a files, so a folder keeps the name exactly as it is. */
+    private val MIME: String
+        get() = MimeTypeMap.getSingleton().getMimeTypeFromExtension(RecordingName.EXT) ?: "audio/mp4"
+
+    /** Saves the copy where the user chose; Download/Koel if that folder can't be written. */
+    fun export(context: Context, file: File): Boolean {
+        Prefs(context).copyFolder?.let { folder ->
+            val ok = runCatching { writeInto(context, folder.toUri(), file.name, MIME) { out -> file.inputStream().use { it.copyTo(out) } } != null }
+                .onFailure { Log.e(TAG, "can't save to the chosen folder", it) }
+                .getOrDefault(false)
+            if (ok) return true
+            Log.w(TAG, "saving to $DEFAULT_LABEL instead")
+        }
+        return runCatching { exportMediaStore(context, file) }
+            .onFailure { Log.e(TAG, "export failed", it) }
+            .getOrDefault(false)
+    }
 
     private fun exportMediaStore(context: Context, file: File): Boolean {
         val resolver = context.contentResolver
@@ -40,11 +60,72 @@ object Exporter {
         return true
     }
 
-    @Suppress("DEPRECATION")
-    private fun exportLegacy(file: File): Boolean {
-        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), SUBDIR)
-        dir.mkdirs()
-        file.copyTo(File(dir, file.name), overwrite = true)
-        return true
+    /** Creates [name] in the folder [tree] and fills it with [write]. Null if it can't be created. */
+    private fun writeInto(context: Context, tree: Uri, name: String, mime: String, write: (OutputStream) -> Unit): Uri? {
+        val resolver = context.contentResolver
+        val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val doc = DocumentsContract.createDocument(resolver, parent, mime, name) ?: return null
+        try {
+            resolver.openOutputStream(doc)?.use(write) ?: error("no stream")
+        } catch (t: Throwable) {
+            runCatching { DocumentsContract.deleteDocument(resolver, doc) }
+            throw t
+        }
+        return doc
+    }
+
+    /**
+     * Whether Koel can save into [tree]: writes a small file there, the way a copy is
+     * written, and deletes it again.
+     */
+    fun canWrite(context: Context, tree: Uri): Boolean = runCatching {
+        val resolver = context.contentResolver
+        val doc = writeInto(context, tree, "koel-write-check.${RecordingName.EXT}", MIME) { it.write(0) }
+            ?: return false
+        // A folder that renames files (adds its own extension) would keep copies Koel can't bring back.
+        val name = resolver.query(doc, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+        Log.i(TAG, "write check in $tree saved as $name")
+        DocumentsContract.deleteDocument(resolver, doc)
+    }.onFailure { Log.w(TAG, "can't write to $tree", it) }.getOrDefault(false)
+
+    /** Keeps Koel's access to a chosen folder after restarts. */
+    fun keepAccess(context: Context, tree: Uri) = runCatching {
+        context.contentResolver.takePersistableUriPermission(tree, ACCESS)
+    }.isSuccess
+
+    /** Gives back the access to a folder no longer used. */
+    fun releaseAccess(context: Context, tree: String?) {
+        if (tree == null) return
+        runCatching { context.contentResolver.releasePersistableUriPermission(tree.toUri(), ACCESS) }
+    }
+
+    private const val ACCESS = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+
+    /** Where folder pickers open: the chosen folder, or Download/Koel. */
+    fun folderUri(tree: String?): Uri {
+        if (tree == null) return Importer.DOWNLOAD_KOEL
+        val uri = tree.toUri()
+        return runCatching { DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri)) }
+            .getOrDefault(Importer.DOWNLOAD_KOEL)
+    }
+
+    /** How Settings names the folder for copies. */
+    fun folderLabel(tree: String?): String =
+        label(tree?.let { runCatching { DocumentsContract.getTreeDocumentId(it.toUri()) }.getOrNull() ?: "" })
+
+    /**
+     * A folder's name from its document id: "primary:Music/Calls" is "Music/Calls" on the
+     * phone's own storage; "1A2B-3C4D:Calls" is on an SD card. Null is Download/Koel.
+     */
+    fun label(documentId: String?): String {
+        if (documentId == null) return DEFAULT_LABEL
+        val volume = documentId.substringBefore(':', "")
+        val path = documentId.substringAfter(':').removePrefix("/storage/emulated/0").trim('/')
+        return when {
+            volume == "primary" || volume == "raw" -> path.ifEmpty { "Phone storage" }
+            volume.matches(Regex("[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}")) -> if (path.isEmpty()) "SD card" else "$path (SD card)"
+            else -> path.ifEmpty { "Chosen folder" }
+        }
     }
 }

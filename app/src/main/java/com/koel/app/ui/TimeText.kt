@@ -1,5 +1,7 @@
 package com.koel.app.ui
 
+import com.koel.app.data.Importer
+import com.koel.app.data.KeepFor
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -29,11 +31,23 @@ object TimeText {
         }
     }
 
-    /** "1 call", "27 calls · 3 h 12 m". */
-    fun summary(count: Int, totalMs: Long, locale: Locale = Locale.getDefault()): String {
-        val calls = if (count == 1) "1 call" else String.format(locale, "%d calls", count)
-        return if (count == 0) calls else "$calls · ${total(totalMs, locale)}"
+    /** "1 call", "27 calls". */
+    fun calls(count: Int, locale: Locale = Locale.getDefault()): String =
+        if (count == 1) "1 call" else String.format(locale, "%d calls", count)
+
+    /** What bringing calls back from a folder did: "Added 5 calls", with what was left out. */
+    fun imported(r: Importer.Result, keep: KeepFor, locale: Locale = Locale.getDefault()): String {
+        if (r.added == 0 && r.skipped == 0 && r.failed == 0) return "No new calls in that folder"
+        return buildList {
+            add(if (r.added > 0) "Added ${calls(r.added, locale)}" else "No calls added")
+            if (r.skipped > 0) add("${calls(r.skipped, locale)} older than ${keep.age} left out")
+            if (r.failed > 0) add("${calls(r.failed, locale)} couldn't be copied")
+        }.joinToString(". ")
     }
+
+    /** "1 call", "27 calls · 3 h 12 m". */
+    fun summary(count: Int, totalMs: Long, locale: Locale = Locale.getDefault()): String =
+        if (count == 0) calls(0, locale) else "${calls(count, locale)} · ${total(totalMs, locale)}"
 
     /**
      * When a call happened, relative to [now]: "Today 18:04", "Yesterday 19:02",

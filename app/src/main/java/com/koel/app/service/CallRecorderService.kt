@@ -96,7 +96,7 @@ class CallRecorderService : Service() {
                 recording = true
                 callStartedAt = System.currentTimeMillis()
                 RecorderStatus.started(callStartedAt)
-                notify("Recording call")
+                notify("Recording call", since = callStartedAt)
             }
         } catch (t: Throwable) {
             Log.e(TAG, "startRecording failed", t)
@@ -122,6 +122,9 @@ class CallRecorderService : Service() {
                     val ok = com.koel.app.data.Exporter.export(this, finalFile)
                     Log.i(TAG, "export to Downloads/Koel: $ok")
                 }
+                // "Delete old calls": done here too, so it happens even if Koel isn't opened.
+                val gone = com.koel.app.data.Retention.apply(this)
+                if (gone.isNotEmpty()) Log.i(TAG, "deleted ${gone.size} old calls")
                 RecorderStatus.saved()
             }
         }
@@ -129,7 +132,8 @@ class CallRecorderService : Service() {
         notify("Watching for calls")
     }
 
-    private fun buildNotification(text: String): Notification {
+    /** [since]: the call being recorded started then; the notification counts up from it. */
+    private fun buildNotification(text: String, since: Long? = null): Notification {
         val mgr = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             mgr.createNotificationChannel(
@@ -146,11 +150,13 @@ class CallRecorderService : Service() {
                 ),
             )
             .setOngoing(true)
+            .setShowWhen(since != null)
+            .apply { if (since != null) setWhen(since).setUsesChronometer(true) }
             .build()
     }
 
-    private fun notify(text: String) =
-        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(text))
+    private fun notify(text: String, since: Long? = null) =
+        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(text, since))
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
