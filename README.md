@@ -83,6 +83,7 @@ too when it's present, so they install over the released app.
 - [x] Star calls; delete old calls by themselves (starred calls are kept) — v0.7
 - [x] Choose the folder for copies; bring calls back from it after a reinstall — v0.7
 - [x] Live call timer in the recording notification — v0.7
+- [x] Incoming calls are named however long they rang (they were "Unknown" after ~10 s) — v0.7.1
 - [ ] HyperOS battery/autostart hardening (documented in SETUP.md; in-app helper TODO)
 - [ ] Enhanced/raw toggle in the player
 - [ ] Later: on-device transcription (Hindi/English), encryption
