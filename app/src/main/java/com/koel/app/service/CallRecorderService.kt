@@ -22,6 +22,7 @@ import com.koel.app.R
 import com.koel.app.data.Recordings
 import com.koel.app.ui.MainActivity
 import java.io.File
+import java.util.concurrent.Executors
 
 /**
  * Foreground service that stays alive to watch call state. When a call is connected
@@ -36,6 +37,10 @@ class CallRecorderService : Service() {
     @Volatile private var recording = false
     private var lastNumber: String? = null
     private var callStartedAt = 0L
+    /** When the current call began: started ringing, or was dialled. 0 between calls. */
+    private var callBeganAt = 0L
+    /** Names, copies and tidies each finished call, one at a time, off the main thread. */
+    private val finisher = Executors.newSingleThreadExecutor()
 
     override fun onCreate() {
         super.onCreate()
@@ -64,9 +69,15 @@ class CallRecorderService : Service() {
     }
 
     private fun handleState(state: Int) {
+        // The call log dates a call from its first ring (or from dialling), so that is what
+        // the recording is matched to, however long the phone rang before it was answered.
+        if (state != TelephonyManager.CALL_STATE_IDLE && callBeganAt == 0L) callBeganAt = System.currentTimeMillis()
         when (state) {
             TelephonyManager.CALL_STATE_OFFHOOK -> if (!recording) startRecording()
-            TelephonyManager.CALL_STATE_IDLE -> if (recording) stopRecording()
+            TelephonyManager.CALL_STATE_IDLE -> {
+                if (recording) stopRecording()
+                callBeganAt = 0L
+            }
             // RINGING: we wait for OFFHOOK (call actually connected) before recording.
         }
     }
@@ -110,26 +121,39 @@ class CallRecorderService : Service() {
         RecorderStatus.stopped()
         val result = runCatching { svc?.stop() }.getOrNull()
         Log.i(TAG, "stop result: $result")
+        val began = callBeganAt.takeIf { it > 0 } ?: callStartedAt
+        val ended = System.currentTimeMillis()
         currentFile?.let { f ->
             if (!f.exists() || f.length() == 0L) {
                 f.delete()
             } else {
-                // The call-log row exists now the call has ended; label the file from it.
-                val info = com.koel.app.data.CallLogLookup.latest(this, callStartedAt)
-                val finalFile = com.koel.app.data.Recordings.finalize(f, info)
-                Log.i(TAG, "saved ${finalFile.name}")
-                if (com.koel.app.data.Prefs(this).exportToDownloads) {
-                    val ok = com.koel.app.data.Exporter.export(this, finalFile)
-                    Log.i(TAG, "export to Downloads/Koel: $ok")
-                }
-                // "Delete old calls": done here too, so it happens even if Koel isn't opened.
-                val gone = com.koel.app.data.Retention.apply(this)
-                if (gone.isNotEmpty()) Log.i(TAG, "deleted ${gone.size} old calls")
-                RecorderStatus.saved()
+                // Waits for the call log, so not on the main thread; a next call can start meanwhile.
+                finisher.execute { finish(f, began, ended) }
             }
         }
         currentFile = null
         notify("Watching for calls")
+    }
+
+    /** Names the recording [f] of the call from [began] to [ended], copies it out and tidies up. */
+    private fun finish(f: File, began: Long, ended: Long) {
+        try {
+            val info = com.koel.app.data.CallLogLookup.forCall(this, began, ended)
+            if (info == null) Log.w(TAG, "call not found in the call log; saved without a name")
+            val finalFile = com.koel.app.data.Recordings.finalize(f, info)
+            Log.i(TAG, "saved ${finalFile.name}")
+            if (com.koel.app.data.Prefs(this).exportToDownloads) {
+                val ok = com.koel.app.data.Exporter.export(this, finalFile)
+                Log.i(TAG, "export to Downloads/Koel: $ok")
+            }
+            // "Delete old calls": done here too, so it happens even if Koel isn't opened.
+            val gone = com.koel.app.data.Retention.apply(this)
+            if (gone.isNotEmpty()) Log.i(TAG, "deleted ${gone.size} old calls")
+        } catch (t: Throwable) {
+            Log.e(TAG, "finishing the recording failed", t)
+        } finally {
+            RecorderStatus.saved()
+        }
     }
 
     /** [since]: the call being recorded started then; the notification counts up from it. */
@@ -163,6 +187,7 @@ class CallRecorderService : Service() {
     override fun onDestroy() {
         callback?.let { tm.unregisterTelephonyCallback(it) }
         if (recording) stopRecording()
+        finisher.shutdown() // lets a call that is being finished complete
         super.onDestroy()
     }
 
