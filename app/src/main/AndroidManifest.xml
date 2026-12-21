@@ -33,9 +33,13 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Koel">
 
+        <!-- singleTask: tapping one of Koel's notifications brings back the Koel that is
+             open instead of opening another on top of it, which then fought the first over
+             the player. -->
         <activity
             android:name=".ui.MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
