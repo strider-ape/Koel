@@ -85,6 +85,8 @@ too when it's present, so they install over the released app.
 - [x] Live call timer in the recording notification — v0.7
 - [x] Incoming calls are named however long they rang (they were "Unknown" after ~10 s) — v0.7.1
 - [x] Calls survive the recorder or Koel being stopped mid-call, and only show once saved — v0.7.2
+- [x] Floating glass bottom bar that stretches under your finger — v0.7.3
+- [x] Copies that fail are retried and reported; Home asks for Autostart on Xiaomi phones — v0.7.3
 - [ ] HyperOS battery saver helper in the app (documented in SETUP.md; Home already asks for Autostart when it is off)
 - [ ] Enhanced/raw toggle in the player
 - [ ] Later: on-device transcription (Hindi/English), encryption
