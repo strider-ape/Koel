@@ -147,6 +147,14 @@ class MainActivity : ComponentActivity(), KoelActions {
         }
     }
 
+    override fun openAppSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
+        } catch (_: ActivityNotFoundException) {
+            // no settings app
+        }
+    }
+
     override fun openUrl(url: String) {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))

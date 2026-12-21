@@ -47,6 +47,14 @@ class Prefs(context: Context) {
         get() = sp.getInt(KEY_KEEP, 0)
         set(v) = sp.edit { putInt(KEY_KEEP, v) }
 
+    /**
+     * Calls whose copy couldn't be saved yet (file names). Koel tries again after each call and
+     * whenever it is opened, and "Delete old calls" leaves them alone until then.
+     */
+    var uncopied: Set<String>
+        get() = sp.getStringSet(KEY_UNCOPIED, null)?.toSet().orEmpty()
+        set(v) = sp.edit { putStringSet(KEY_UNCOPIED, HashSet(v)) }
+
     /** Playback speed, kept from one call to the next. */
     var playbackSpeed: Float
         get() = sp.getFloat(KEY_SPEED, 1f)
@@ -54,6 +62,7 @@ class Prefs(context: Context) {
 
     companion object {
         private const val KEY_SPEED = "playback_speed"
+        private const val KEY_UNCOPIED = "uncopied"
         private const val KEY_SETUP = "setup_done"
         private const val KEY_STARRED = "starred"
         private const val KEY_KEEP = "keep_days"

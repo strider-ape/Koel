@@ -29,10 +29,53 @@ object Exporter {
     private val MIME: String
         get() = MimeTypeMap.getSingleton().getMimeTypeFromExtension(RecordingName.EXT) ?: "audio/mp4"
 
-    /** Saves the copy where the user chose; Download/Koel if that folder can't be written. */
+    /**
+     * Copies [file] out, if copies are on. If it can't, the call is remembered and tried again
+     * by [retry]; until its copy is saved, "Delete old calls" keeps it.
+     */
+    fun copy(context: Context, file: File) {
+        val prefs = Prefs(context)
+        if (!prefs.exportToDownloads) return
+        val ok = export(context, file)
+        Log.i(TAG, "copy saved: $ok")
+        if (!ok) synchronized(this) { prefs.uncopied += file.name }
+    }
+
+    /**
+     * Tries again to copy the calls whose copy couldn't be saved. Returns how many still have no
+     * copy. Reads and writes files, so call it off the main thread.
+     */
+    fun retry(context: Context): Int = synchronized(this) {
+        val prefs = Prefs(context)
+        val waiting = prefs.uncopied
+        // Copies turned off: there is nothing to save, so nothing to wait for.
+        if (!prefs.exportToDownloads) {
+            if (waiting.isNotEmpty()) prefs.uncopied = emptySet()
+            return 0
+        }
+        if (waiting.isEmpty()) return 0
+        val dir = Recordings.dir(context)
+        val left = waiting.filter { name ->
+            val file = File(dir, name)
+            // A call deleted meanwhile has nothing left to copy.
+            file.exists() && !export(context, file)
+        }.toSet()
+        prefs.uncopied = left
+        Log.i(TAG, "copies tried again: ${waiting.size - left.size} saved, ${left.size} still waiting")
+        left.size
+    }
+
+    /** Calls still waiting for their copy: "Delete old calls" keeps them. */
+    fun waiting(context: Context): Set<String> =
+        Prefs(context).let { if (it.exportToDownloads) it.uncopied else emptySet() }
+
+    /**
+     * Saves the copy where the user chose; Download/Koel if that folder can't be written. True
+     * only if the whole file was copied.
+     */
     fun export(context: Context, file: File): Boolean {
         Prefs(context).copyFolder?.let { folder ->
-            val ok = runCatching { writeInto(context, folder.toUri(), file.name, MIME) { out -> file.inputStream().use { it.copyTo(out) } } != null }
+            val ok = runCatching { writeInto(context, folder.toUri(), file.name, MIME) { out -> copyAll(file, out) } != null }
                 .onFailure { Log.e(TAG, "can't save to the chosen folder", it) }
                 .getOrDefault(false)
             if (ok) return true
@@ -53,11 +96,26 @@ object Exporter {
         }
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ?: return false
-        resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
-        values.clear()
-        values.put(MediaStore.Downloads.IS_PENDING, 0)
-        resolver.update(uri, values, null, null)
+        try {
+            val out = resolver.openOutputStream(uri) ?: error("no stream")
+            out.use { copyAll(file, it) }
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            check(resolver.update(uri, values, null, null) == 1) { "the copy couldn't be finished" }
+        } catch (t: Throwable) {
+            // A half-written copy isn't a copy: it would only be mistaken for one.
+            runCatching { resolver.delete(uri, null, null) }
+            throw t
+        }
         return true
+    }
+
+    /** Copies all of [file] into [out]. Throws if any of it is missing: a short copy is no copy. */
+    internal fun copyAll(file: File, out: OutputStream) {
+        val size = file.length()
+        val copied = file.inputStream().use { it.copyTo(out) }
+        out.flush()
+        check(size > 0 && copied == size) { "copied $copied of $size bytes" }
     }
 
     /** Creates [name] in the folder [tree] and fills it with [write]. Null if it can't be created. */

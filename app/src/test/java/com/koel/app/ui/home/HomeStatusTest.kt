@@ -21,6 +21,22 @@ class HomeStatusTest {
         assertNull("nothing to do", ui.action)
     }
 
+    @Test fun autostartOffAsksForIt() {
+        val ui = HomeStatus.of(State.READY, autoRecord = true, hasAccess = true, recording = false, autostartOff = true)
+        assertEquals(Look.LISTENING, ui.look)
+        assertEquals(Action.OPEN_AUTOSTART, ui.action)
+        assertEquals("Turn on Autostart", ui.actionLabel)
+    }
+
+    @Test fun autostartWaitsForBiggerProblems() {
+        fun of(s: State, auto: Boolean = true, access: Boolean = true, rec: Boolean = false) =
+            HomeStatus.of(s, auto, access, rec, autostartOff = true)
+        assertEquals(Look.RECORDING, of(State.READY, rec = true).look)
+        assertEquals(Action.ALLOW_ACCESS, of(State.READY, access = false).action)
+        assertEquals(Action.OPEN_SHIZUKU, of(State.NOT_RUNNING).action)
+        assertEquals(Action.TURN_ON, of(State.READY, auto = false).action)
+    }
+
     @Test fun recordingBeatsEverything() {
         for (s in State.entries) {
             assertEquals(Look.RECORDING, of(s, rec = true).look)

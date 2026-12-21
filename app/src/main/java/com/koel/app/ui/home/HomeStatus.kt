@@ -8,7 +8,7 @@ object HomeStatus {
 
     enum class Look { LISTENING, RECORDING, CONNECTING, OFF, ATTENTION }
 
-    enum class Action { ALLOW_ACCESS, GET_SHIZUKU, OPEN_SHIZUKU, ALLOW_SHIZUKU, TRY_AGAIN, TURN_ON }
+    enum class Action { ALLOW_ACCESS, GET_SHIZUKU, OPEN_SHIZUKU, ALLOW_SHIZUKU, TRY_AGAIN, TURN_ON, OPEN_AUTOSTART }
 
     data class Ui(
         val look: Look,
@@ -24,8 +24,9 @@ object HomeStatus {
     /**
      * [hasAccess]: phone, call log and contacts permissions are granted.
      * [recording]: a call is being recorded right now.
+     * [autostartOff]: Xiaomi's Autostart is off for Koel, so the phone won't start it again.
      */
-    fun of(shizuku: State, autoRecord: Boolean, hasAccess: Boolean, recording: Boolean): Ui = when {
+    fun of(shizuku: State, autoRecord: Boolean, hasAccess: Boolean, recording: Boolean, autostartOff: Boolean = false): Ui = when {
         recording -> Ui(Look.RECORDING, "Recording", "Saved when the call ends.")
         !hasAccess -> Ui(
             Look.ATTENTION, "Needs access",
@@ -58,6 +59,11 @@ object HomeStatus {
         )
         shizuku == State.BINDING -> Ui(Look.CONNECTING, "Connecting", "Connecting to Shizuku…")
         !autoRecord -> Ui(Look.OFF, "Off", "Calls aren't being recorded.", Action.TURN_ON, "Turn on")
+        autostartOff -> Ui(
+            Look.LISTENING, "Listening",
+            "Turn on Autostart for Koel, or calls aren't recorded after the phone stops Koel.",
+            Action.OPEN_AUTOSTART, "Turn on Autostart",
+        )
         else -> Ui(Look.LISTENING, "Listening", "Every call is recorded by itself.")
     }
 }

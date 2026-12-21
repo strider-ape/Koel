@@ -19,7 +19,8 @@ enum class KeepFor(val days: Int, val label: String, val age: String) {
 
 /**
  * Deletes old calls when the user asked for it. Starred calls are always kept, and so are
- * the copies in Download/Koel: Koel only deletes from its own folder.
+ * the copies in Download/Koel: Koel only deletes from its own folder. A call whose copy
+ * couldn't be saved yet is kept too, so it is never lost ([Exporter.waiting]).
  */
 object Retention {
 
@@ -42,6 +43,6 @@ object Retention {
         val prefs = Prefs(context)
         val keep = KeepFor.of(prefs.keepDays)
         if (keep == KeepFor.FOREVER) return emptyList()
-        return deleteIn(Recordings.dir(context), keep, now, prefs.starred)
+        return deleteIn(Recordings.dir(context), keep, now, prefs.starred + Exporter.waiting(context))
     }
 }

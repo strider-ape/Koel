@@ -4,7 +4,11 @@ import android.content.Context
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.util.Log
+import com.koel.app.BuildConfig
 import com.koel.app.IRecorderService
+import com.koel.app.service.Autostart
+import java.io.File
+import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
 /**
@@ -20,6 +24,31 @@ class RecorderService(context: Context) : IRecorderService.Stub() {
     private val shellContext = ShellContext(context.applicationContext ?: context)
 
     @Volatile private var recorder: AacRecorder? = null
+
+    init {
+        endEarlierRecorders()
+    }
+
+    /**
+     * Ends recorder processes an earlier Shizuku started. When Shizuku itself restarts it loses
+     * track of them, so they ran on (one was still recording the call) until the phone was
+     * restarted. Only this one is Koel's now. Android only lets it end processes of its own user.
+     */
+    private fun endEarlierRecorders() {
+        val me = Process.myPid()
+        val name = processName(me) ?: return
+        File("/proc").listFiles()?.forEach { dir ->
+            val pid = dir.name.toIntOrNull() ?: return@forEach
+            if (pid != me && processName(pid) == name) {
+                Log.w(TAG, "ending an earlier recorder ($pid)")
+                Process.killProcess(pid)
+            }
+        }
+    }
+
+    private fun processName(pid: Int): String? = runCatching {
+        File("/proc/$pid/cmdline").readBytes().takeWhile { it != 0.toByte() }.toByteArray().decodeToString()
+    }.getOrNull()?.takeIf { it.isNotEmpty() }
 
     override fun getUid(): Int = Process.myUid()
 
@@ -48,6 +77,18 @@ class RecorderService(context: Context) : IRecorderService.Stub() {
     }
 
     override fun isRecording(): Boolean = recorder?.isRecording() == true
+
+    /** Reads Koel's Autostart switch: the shell user can read every app's app-ops. */
+    override fun autostart(): Int = try {
+        val p = ProcessBuilder("/system/bin/cmd", "appops", "get", BuildConfig.APPLICATION_ID)
+            .redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().use { it.readText() }
+        if (!p.waitFor(5, TimeUnit.SECONDS)) p.destroy()
+        Autostart.parse(out).also { Log.i(TAG, "Autostart: $it (1 on, 0 off, -1 can't tell)") }
+    } catch (t: Throwable) {
+        Log.w(TAG, "can't read Autostart", t)
+        Autostart.UNKNOWN
+    }
 
     /**
      * Called by Shizuku when Koel unbinds or its process dies. Shizuku expects this to end

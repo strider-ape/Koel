@@ -11,7 +11,9 @@ import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.MediaRecorder
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
@@ -46,6 +48,10 @@ import java.util.concurrent.Executors
  * soon as the recorder is back. Parts are working files ([Recordings.PART_EXT]) that the Library
  * doesn't list until the call is saved. Parts left by a Koel that was stopped mid-call are saved
  * the next time the phone is idle.
+ *
+ * The call state is kept on the main thread, but every request to the recorder goes through
+ * [control], in order: starting can take half a second and stopping a few, and neither may
+ * hold up the screen.
  */
 class CallRecorderService : Service() {
 
@@ -73,8 +79,13 @@ class CallRecorderService : Service() {
     /** Parts that aren't leftovers: being recorded, or waiting to be saved. Any thread. */
     private val inUse: MutableSet<File> = Collections.synchronizedSet(mutableSetOf())
 
+    /** Starts and stops the recorder, one request at a time and in order, off the main thread. */
+    private val control = Executors.newSingleThreadExecutor()
     /** Names, copies and tidies each finished call, one at a time, off the main thread. */
     private val finisher = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+    /** Set in [onDestroy]: a recorder start failing after that has no notification to update. */
+    private var destroyed = false
 
     override fun onCreate() {
         super.onCreate()
@@ -140,8 +151,9 @@ class CallRecorderService : Service() {
         callStartedAt = 0L
         sawCallBegin = true
         notify("Watching for calls")
-        // Waits for the call log, so not on the main thread; a next call can start meanwhile.
-        finisher.execute { finishCall(parts, began, ended, sawBegin) }
+        // Once the recorder has stopped. Waits for the call log, so not on the main thread, and
+        // a next call can start meanwhile.
+        control.execute { finisher.execute { finishCall(parts, began, ended, sawBegin) } }
     }
 
     private fun startPart() {
@@ -154,25 +166,41 @@ class CallRecorderService : Service() {
         }
         val file = Recordings.newPart(this, incoming = true) // the call log tells the direction later
         val enhance = Prefs(this).enhanceAudio
-        var err = startInto(svc, file, enhance)
-        if (err == "already recording") {
-            // A recorder left running by an earlier Koel: end its recording (it is saved with
-            // the leftovers) and start this one.
-            Log.w(TAG, "the recorder was still recording; stopping it: ${runCatching { svc.stop() }.getOrNull()}")
-            err = startInto(svc, file, enhance)
-        }
-        if (err != null) {
-            Log.e(TAG, "recorder start error: $err")
-            file.delete()
-            notify("Recording failed: $err")
-            return
-        }
+        // Taken as started straight away, so a call that ends before the recorder answers still
+        // stops it: the stop is queued after the start.
         current = file
         currentRecorder = svc
         inUse += file
         if (callStartedAt == 0L) callStartedAt = System.currentTimeMillis()
         RecorderStatus.started(callStartedAt)
         notify("Recording call", since = callStartedAt)
+        control.execute {
+            var err = startInto(svc, file, enhance)
+            if (err == "already recording") {
+                // A recorder left running by an earlier Koel: end its recording (it is saved with
+                // the leftovers) and start this one.
+                Log.w(TAG, "the recorder was still recording; stopping it: ${runCatching { svc.stop() }.getOrNull()}")
+                err = startInto(svc, file, enhance)
+            }
+            if (err != null) {
+                Log.e(TAG, "recorder start error: $err")
+                main.post { startFailed(file, err) }
+            }
+        }
+    }
+
+    /**
+     * The recorder couldn't record into [file]. If the call is still on, nothing is recording it
+     * now; if it ended meanwhile, the empty part is dropped when the call is saved.
+     */
+    private fun startFailed(file: File, err: String) {
+        if (current != file) return
+        current = null
+        currentRecorder = null
+        inUse -= file
+        file.delete()
+        RecorderStatus.stopped()
+        if (!destroyed) notify("Recording failed: $err")
     }
 
     /** Has [svc] record into [file]. Null if it started, else what went wrong. */
@@ -189,18 +217,20 @@ class CallRecorderService : Service() {
     /** Ends the part being recorded, if any. It is saved with the rest of the call when the call ends. */
     private fun endPart() {
         val f = current ?: return
-        val svc = ShizukuManager.service
         // Only the recorder that has the part can end it. If that recorder went away, so did its
         // recording: what it wrote until then is in the file, and stays playable.
-        val result = if (svc != null && svc === currentRecorder) {
-            runCatching { svc.stop() }.getOrElse { "ERR:${it.message ?: it.javaClass.simpleName}" }
-        } else {
-            "ERR:the recorder went away"
-        }
-        Log.i(TAG, "stop result: $result")
+        val svc = currentRecorder?.takeIf { it === ShizukuManager.service }
         current = null
         currentRecorder = null
         endedParts += f
+        control.execute {
+            val result = if (svc != null) {
+                runCatching { svc.stop() }.getOrElse { "ERR:${it.message ?: it.javaClass.simpleName}" }
+            } else {
+                "ERR:the recorder went away"
+            }
+            Log.i(TAG, "stop result: $result")
+        }
     }
 
     /** The recorder is (back) up: records the rest of the call, if one is going on. */
@@ -234,6 +264,9 @@ class CallRecorderService : Service() {
                     Log.i(TAG, "saving a recording left over from an earlier call")
                     changed = save(part, CallLogLookup.forLeftover(this, Recordings.startedAt(part))) || changed
                 }
+            // Copies that couldn't be saved before: before "Delete old calls", which keeps
+            // a call until its copy is saved.
+            CopyProblems.show(this, Exporter.retry(this))
             // "Delete old calls": done here too, so it happens even if Koel isn't opened.
             val gone = Retention.apply(this)
             if (gone.isNotEmpty()) {
@@ -256,10 +289,7 @@ class CallRecorderService : Service() {
             return false
         }
         Log.i(TAG, "saved ${f.name}")
-        if (Prefs(this).exportToDownloads) {
-            val ok = Exporter.export(this, f)
-            Log.i(TAG, "export to Downloads/Koel: $ok")
-        }
+        Exporter.copy(this, f)
         return true
     }
 
@@ -292,20 +322,23 @@ class CallRecorderService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     override fun onDestroy() {
+        destroyed = true
         callback?.let { tm.unregisterTelephonyCallback(it) }
         scope.cancel()
         // Turned off during a call: what was recorded until now is saved.
         endPart()
-        if (endedParts.isNotEmpty()) {
-            RecorderStatus.stopped()
-            val parts = endedParts.toList()
-            endedParts.clear()
-            val began = callBeganAt.takeIf { it > 0 } ?: callStartedAt
-            val sawBegin = sawCallBegin
-            val ended = System.currentTimeMillis()
-            finisher.execute { finishCall(parts, began, ended, sawBegin) }
+        val parts = endedParts.toList()
+        endedParts.clear()
+        if (parts.isNotEmpty()) RecorderStatus.stopped()
+        val began = callBeganAt.takeIf { it > 0 } ?: callStartedAt
+        val sawBegin = sawCallBegin
+        val ended = System.currentTimeMillis()
+        // Once the recorder has stopped; a call that is being finished completes too.
+        control.execute {
+            if (parts.isNotEmpty()) finisher.execute { finishCall(parts, began, ended, sawBegin) }
+            finisher.shutdown()
         }
-        finisher.shutdown() // lets a call that is being finished complete
+        control.shutdown()
         super.onDestroy()
     }
 

@@ -17,4 +17,8 @@ interface IRecorderService {
     String stop() = 3;
 
     boolean isRecording() = 4;
+
+    // Whether Xiaomi's Autostart lets Koel be started again by itself: 1 on, 0 off, -1 can't tell
+    // (not a Xiaomi phone).
+    int autostart() = 5;
 }

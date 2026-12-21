@@ -57,6 +57,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,6 +76,8 @@ import com.koel.app.data.Recording
 import com.koel.app.data.Recordings
 import com.koel.app.data.Retention
 import com.koel.app.data.Waveform
+import com.koel.app.service.Autostart
+import com.koel.app.service.CopyProblems
 import com.koel.app.service.RecorderStatus
 import com.koel.app.service.ShizukuManager
 import com.koel.app.ui.home.HomeScreen
@@ -86,6 +89,7 @@ import com.koel.app.ui.setup.Setup
 import com.koel.app.ui.setup.SetupScreen
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -103,6 +107,8 @@ interface KoelActions {
     fun openShizuku()
     fun setAutoRecord(on: Boolean)
     fun openUrl(url: String)
+    /** Koel's page in the phone's settings, which has Xiaomi's Autostart switch. */
+    fun openAppSettings()
     /** Offers a recording to another app (messages, mail, Drive). */
     fun share(r: Recording)
     /** Opens the phone app with [number] ready to call. */
@@ -143,7 +149,9 @@ fun KoelApp(actions: KoelActions) {
         onPauseOrDispose { }
     }
     LaunchedEffect(saved, resumes, changes) {
-        // "Delete old calls" first, so the list never shows a call that is about to go.
+        // Copies that couldn't be saved before, then "Delete old calls", which keeps a call until
+        // its copy is saved. Both first, so the list never shows a call that is about to go.
+        withContext(Dispatchers.IO) { CopyProblems.show(context, Exporter.retry(context)) }
         val gone = withContext(Dispatchers.IO) { Retention.apply(context) }
         gone.forEach { Playback.forget(it.path) }
         val list = withContext(Dispatchers.IO) { Recordings.list(context) }
@@ -153,6 +161,13 @@ fun KoelApp(actions: KoelActions) {
         }
     }
     val use24h = DateFormat.is24HourFormat(context)
+
+    // Xiaomi's Autostart switch: read again whenever Koel comes back, as after changing it.
+    var autostartOff by remember { mutableStateOf(false) }
+    LaunchedEffect(shizuku, resumes) {
+        if (shizuku != ShizukuManager.State.READY) return@LaunchedEffect
+        autostartOff = withContext(Dispatchers.IO) { Autostart.read(ShizukuManager.service) } == Autostart.OFF
+    }
     // What the screens show: the calls with their stars.
     val calls = remember(recordings, starred) {
         recordings?.map { if (it.file.name in starred) it.copy(starred = true) else it }
@@ -226,6 +241,11 @@ fun KoelApp(actions: KoelActions) {
         if (now.path != r.file.path) Playback.play(r, subtitle(r))
     }
 
+    // The call in the bin while Undo is offered, and who it was with. Kept when the screen is
+    // rebuilt (rotation, dark mode), which offers Undo again instead of losing it.
+    var undoPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var undoName by rememberSaveable { mutableStateOf("") }
+
     /** Moves [r] to the bin and offers Undo for a few seconds before it is gone for good. */
     fun delete(r: Recording) {
         Playback.forget(r.file.path)
@@ -237,17 +257,39 @@ fun KoelApp(actions: KoelActions) {
                 return@launch
             }
             changes++
-            snackbar.currentSnackbarData?.dismiss() // an earlier deletion is now final
-            val result = snackbar.showSnackbar(
-                "Call with ${isolate(r.displayName)} deleted",
-                actionLabel = "Undo",
-                duration = SnackbarDuration.Long,
-            )
-            withContext(Dispatchers.IO) {
-                if (result == SnackbarResult.ActionPerformed) Recordings.restore(trashed) else trashed.delete()
-            }
-            if (result == SnackbarResult.ActionPerformed) changes++
+            // An earlier deletion still offering Undo is now final.
+            undoPath?.let { earlier -> withContext(Dispatchers.IO) { File(earlier).delete() } }
+            undoPath = trashed.path
+            undoName = r.displayName
         }
+    }
+
+    LaunchedEffect(undoPath) {
+        val path = undoPath ?: return@LaunchedEffect
+        val trashed = File(path)
+        // Koel was closed meanwhile, which empties the bin: nothing left to bring back.
+        if (!trashed.exists()) {
+            undoPath = null
+            return@LaunchedEffect
+        }
+        snackbar.currentSnackbarData?.dismiss()
+        val result = snackbar.showSnackbar(
+            "Call with ${isolate(undoName)} deleted",
+            actionLabel = "Undo",
+            duration = SnackbarDuration.Long,
+        )
+        undoPath = null
+        // Done even if the screen is rebuilt meanwhile: Undo isn't offered again after this.
+        val restored = withContext(NonCancellable + Dispatchers.IO) {
+            if (result == SnackbarResult.ActionPerformed) {
+                Recordings.restore(trashed) != null
+            } else {
+                trashed.delete()
+                false
+            }
+        }
+        if (restored) changes++
+        else if (result == SnackbarResult.ActionPerformed) snackbar.showSnackbar("Couldn't bring this call back")
     }
 
     // The call shown in the player was deleted elsewhere (or never loaded): go back.
@@ -273,6 +315,9 @@ fun KoelApp(actions: KoelActions) {
     }
     val enter = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val exit = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    // Each place keeps its state while another is shown: the Library its search, filter and
+    // scroll while a call is open in the player.
+    val places = rememberSaveableStateHolder()
 
     Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
         AnimatedContent(
@@ -313,81 +358,90 @@ fun KoelApp(actions: KoelActions) {
                         label = "screen",
                     ) { s ->
                         Box(Modifier.fillMaxSize().padding(start = if (s == Screen.PLAYER) 0.dp else sideSpace)) {
-                            when (s) {
-                                Screen.HOME -> HomeScreen(
-                                    status = HomeStatus.of(shizuku, autoRecord, hasAccess, recordingSince != null),
-                                    recordingSince = recordingSince,
-                                    latest = calls?.firstOrNull(),
-                                    playingPath = now.path.takeIf { now.playing },
-                                    use24h = use24h,
-                                    bottomSpace = bottomSpace,
-                                    onAction = { action ->
-                                        when (action) {
-                                            HomeStatus.Action.ALLOW_ACCESS -> actions.requestAccess()
-                                            HomeStatus.Action.GET_SHIZUKU -> actions.getShizuku()
-                                            HomeStatus.Action.OPEN_SHIZUKU -> actions.openShizuku()
-                                            HomeStatus.Action.ALLOW_SHIZUKU -> ShizukuManager.requestPermission()
-                                            HomeStatus.Action.TRY_AGAIN -> ShizukuManager.refresh()
-                                            HomeStatus.Action.TURN_ON -> setAuto(true)
-                                        }
-                                    },
-                                    onPlay = ::toggle,
-                                    onOpen = ::open,
-                                    onOpenUrl = actions::openUrl,
-                                )
-                                Screen.LIBRARY -> LibraryScreen(
-                                    recordings = calls,
-                                    now = now,
-                                    use24h = use24h,
-                                    bottomSpace = bottomSpace,
-                                    onOpen = ::open,
-                                    onPlay = ::toggle,
-                                    onAddFromFolder = ::addFromFolder,
-                                )
-                                Screen.PLAYER -> playerRecording?.let { r ->
-                                    PlayerScreen(
-                                        r = r,
+                            val place: @Composable () -> Unit = {
+                                when (s) {
+                                    Screen.HOME -> HomeScreen(
+                                        status = HomeStatus.of(shizuku, autoRecord, hasAccess, recordingSince != null, autostartOff),
+                                        recordingSince = recordingSince,
+                                        latest = calls?.firstOrNull(),
+                                        playingPath = now.path.takeIf { now.playing },
+                                        use24h = use24h,
+                                        bottomSpace = bottomSpace,
+                                        onAction = { action ->
+                                            when (action) {
+                                                HomeStatus.Action.ALLOW_ACCESS -> actions.requestAccess()
+                                                HomeStatus.Action.GET_SHIZUKU -> actions.getShizuku()
+                                                HomeStatus.Action.OPEN_SHIZUKU -> actions.openShizuku()
+                                                HomeStatus.Action.ALLOW_SHIZUKU -> ShizukuManager.requestPermission()
+                                                HomeStatus.Action.TRY_AGAIN -> ShizukuManager.refresh()
+                                                HomeStatus.Action.TURN_ON -> setAuto(true)
+                                                HomeStatus.Action.OPEN_AUTOSTART -> actions.openAppSettings()
+                                            }
+                                        },
+                                        onPlay = ::toggle,
+                                        onOpen = ::open,
+                                        onOpenUrl = actions::openUrl,
+                                    )
+                                    Screen.LIBRARY -> LibraryScreen(
+                                        recordings = calls,
                                         now = now,
                                         use24h = use24h,
-                                        onBack = ::back,
-                                        onStar = { toggleStar(r) },
-                                        onPlayPause = { toggle(r) },
-                                        onCall = r.number?.let { n -> { actions.dial(n) } },
-                                        onShare = { actions.share(r) },
-                                        onDelete = { delete(r) },
+                                        bottomSpace = bottomSpace,
+                                        onOpen = ::open,
+                                        onPlay = ::toggle,
+                                        onAddFromFolder = ::addFromFolder,
+                                    )
+                                    Screen.PLAYER -> playerRecording?.let { r ->
+                                        PlayerScreen(
+                                            r = r,
+                                            now = now,
+                                            use24h = use24h,
+                                            onBack = ::back,
+                                            onStar = { toggleStar(r) },
+                                            onPlayPause = { toggle(r) },
+                                            onCall = r.number?.let { n -> { actions.dial(n) } },
+                                            onShare = { actions.share(r) },
+                                            onDelete = { delete(r) },
+                                        )
+                                    }
+                                    Screen.SETTINGS -> SettingsScreen(
+                                        shizuku = shizuku,
+                                        shizukuMessage = shizukuMessage,
+                                        autoRecord = autoRecord,
+                                        enhance = enhance,
+                                        export = export,
+                                        copyFolder = Exporter.folderLabel(copyFolder),
+                                        copyFolderChosen = copyFolder != null,
+                                        keep = keep,
+                                        expiredBy = calls?.let { list ->
+                                            { k ->
+                                                // Calls still waiting for their copy are kept too.
+                                                val kept = starred + Exporter.waiting(context)
+                                                Retention.expired(list, k, System.currentTimeMillis(), kept).size
+                                            }
+                                        },
+                                        version = actions.version,
+                                        bottomSpace = bottomSpace,
+                                        onAutoRecord = ::setAuto,
+                                        onEnhance = { enhance = it; prefs.enhanceAudio = it },
+                                        onExport = { export = it; prefs.exportToDownloads = it },
+                                        onCopyToDownloads = ::copyToDownloads,
+                                        onChooseCopyFolder = { chooseCopyFolder.launch(Exporter.folderUri(copyFolder)) },
+                                        onKeep = ::setKeep,
+                                        onAddFromFolder = ::addFromFolder,
+                                        onShizukuAction = {
+                                            when (it) {
+                                                ShizukuHelp.Action.GET_SHIZUKU -> actions.getShizuku()
+                                                ShizukuHelp.Action.OPEN_SHIZUKU -> actions.openShizuku()
+                                                ShizukuHelp.Action.GRANT_PERMISSION -> ShizukuManager.requestPermission()
+                                            }
+                                        },
+                                        onOpenUrl = actions::openUrl,
                                     )
                                 }
-                                Screen.SETTINGS -> SettingsScreen(
-                                    shizuku = shizuku,
-                                    shizukuMessage = shizukuMessage,
-                                    autoRecord = autoRecord,
-                                    enhance = enhance,
-                                    export = export,
-                                    copyFolder = Exporter.folderLabel(copyFolder),
-                                    copyFolderChosen = copyFolder != null,
-                                    keep = keep,
-                                    expiredBy = calls?.let { list ->
-                                        { k -> Retention.expired(list, k, System.currentTimeMillis(), starred).size }
-                                    },
-                                    version = actions.version,
-                                    bottomSpace = bottomSpace,
-                                    onAutoRecord = ::setAuto,
-                                    onEnhance = { enhance = it; prefs.enhanceAudio = it },
-                                    onExport = { export = it; prefs.exportToDownloads = it },
-                                    onCopyToDownloads = ::copyToDownloads,
-                                    onChooseCopyFolder = { chooseCopyFolder.launch(Exporter.folderUri(copyFolder)) },
-                                    onKeep = ::setKeep,
-                                    onAddFromFolder = ::addFromFolder,
-                                    onShizukuAction = {
-                                        when (it) {
-                                            ShizukuHelp.Action.GET_SHIZUKU -> actions.getShizuku()
-                                            ShizukuHelp.Action.OPEN_SHIZUKU -> actions.openShizuku()
-                                            ShizukuHelp.Action.GRANT_PERMISSION -> ShizukuManager.requestPermission()
-                                        }
-                                    },
-                                    onOpenUrl = actions::openUrl,
-                                )
                             }
+                            // The player starts afresh for each call.
+                            if (s == Screen.PLAYER) place() else places.SaveableStateProvider(s.name, place)
                         }
                     }
 
