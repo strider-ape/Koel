@@ -9,9 +9,11 @@ import android.media.MediaMuxer
 import android.util.Log
 import java.io.File
 import java.nio.ByteBuffer
-import java.text.ParsePosition
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.ResolverStyle
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -42,7 +44,16 @@ object Recordings {
 
     private const val TAG = "Recordings"
 
-    private val stamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).apply { isLenient = false }
+    /**
+     * The time at the start of a recording's name: the phone's local time when the call started.
+     * Always read in the phone's time zone of the moment, so a call recorded after travelling
+     * gets the time it was there, not the time where Koel was started.
+     */
+    private val stamp = DateTimeFormatter.ofPattern("uuuu-MM-dd_HH-mm-ss", Locale.US)
+        .withResolverStyle(ResolverStyle.STRICT)
+
+    /** [at] as the time in a recording's name. */
+    fun stampAt(at: Long): String = stamp.format(Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()))
 
     fun dir(context: Context): File =
         File(context.getExternalFilesDir(null), "recordings").apply { mkdirs() }
@@ -59,8 +70,7 @@ object Recordings {
     fun newPart(context: Context, incoming: Boolean): File = newPartIn(dir(context), incoming)
 
     fun newPartIn(dir: File, incoming: Boolean): File {
-        val time = synchronized(stamp) { stamp.format(Date()) }
-        val name = RecordingName.build(time, incoming, null, null).removeSuffix(".${RecordingName.EXT}")
+        val name = RecordingName.build(stampAt(System.currentTimeMillis()), incoming, null, null).removeSuffix(".${RecordingName.EXT}")
         return File(dir, "$name.$PART_EXT")
     }
 
@@ -84,7 +94,7 @@ object Recordings {
         val started = startedAt(part)
         val incoming = info?.incoming ?: RecordingName.parse(part.nameWithoutExtension).incoming
         val target = (0 until 60).asSequence()
-            .map { s -> synchronized(stamp) { stamp.format(Date(started + s * 1000L)) } }
+            .map { s -> stampAt(started + s * 1000L) }
             .map { time -> File(dir, RecordingName.build(time, incoming, info?.name, info?.number)) }
             .firstOrNull { !it.exists() } ?: return null
         val pending = File(dir, "${target.name}.pending")
@@ -152,9 +162,9 @@ object Recordings {
     /** The time at the start of a recording's name, or null if it doesn't start with one. */
     private fun stampOf(baseName: String): Long? {
         val text = baseName.substringBefore(RecordingName.SEP)
-        val pos = ParsePosition(0)
-        val date = synchronized(stamp) { stamp.parse(text, pos) }
-        return if (date != null && pos.index == text.length) date.time else null
+        return runCatching {
+            LocalDateTime.parse(text, stamp).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }.getOrNull()
     }
 
     /**

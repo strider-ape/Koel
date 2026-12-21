@@ -139,6 +139,26 @@ class RecordingsFileTest {
     private fun millis(stamp: String): Long =
         java.text.SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", java.util.Locale.US).parse(stamp)!!.time
 
+    /** Runs [block] with the phone set to [zone], as after travelling. */
+    private fun inZone(zone: String, block: () -> Unit) {
+        val was = java.util.TimeZone.getDefault()
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(zone))
+        try { block() } finally { java.util.TimeZone.setDefault(was) }
+    }
+
+    @Test fun aCallAfterTravellingHasTheTimeWhereItWasMade() {
+        val at = 1_766_300_000_000L // 2025-12-21 06:53:20 UTC
+        inZone("Asia/Kolkata") { assertEquals("2025-12-21_12-23-20", Recordings.stampAt(at)) }
+        // Koel keeps running; the phone moves to another time zone.
+        inZone("Europe/London") {
+            assertEquals("2025-12-21_06-53-20", Recordings.stampAt(at))
+            val dir = tmp.newFolder("rec")
+            val part = Recordings.newPartIn(dir, incoming = true)
+            val now = System.currentTimeMillis()
+            assertTrue("named in London time: ${part.name}", Recordings.startedAt(part) in now - 2_000..now)
+        }
+    }
+
     @Test fun startTimeComesFromTheFileNameNotTheFileTime() {
         // Before 0.7 the list used the file's time, which is when the call ENDED.
         val dir = tmp.newFolder("rec")
