@@ -5,7 +5,6 @@ import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.util.Log
 import com.koel.app.IRecorderService
-import java.io.FileDescriptor
 import kotlin.system.exitProcess
 
 /**
@@ -27,8 +26,8 @@ class RecorderService(context: Context) : IRecorderService.Stub() {
     override fun start(out: ParcelFileDescriptor, audioSource: Int, enhance: Boolean): String? {
         if (recorder?.isRecording() == true) return "already recording"
         return try {
-            val fd: FileDescriptor = out.fileDescriptor
-            val r = AacRecorder(shellContext, audioSource, fd, enhance)
+            // The recorder keeps its own copy of the file: [out] is closed when this call returns.
+            val r = AacRecorder(shellContext, audioSource, out.dup(), enhance)
             r.start()
             recorder = r
             Log.i(TAG, "recording started (uid=${Process.myUid()}, source=$audioSource)")

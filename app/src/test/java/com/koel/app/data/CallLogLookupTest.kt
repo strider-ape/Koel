@@ -85,6 +85,30 @@ class CallLogLookupTest {
         assertFalse(CallLogLookup.isSure(noTime, began, ended))
     }
 
+    @Test fun aCallKoelOnlyNoticedMidwayIsTheOneThatEndedWithIt() {
+        // Koel was restarted during the call and saw it at [began], two minutes after it rang.
+        val thisCall = row(began - 120 * sec)
+        val earlier = row(began - 600 * sec, CallLog.Calls.OUTGOING_TYPE, "+911111111111", written = began - 400 * sec)
+        assertEquals(thisCall, CallLogLookup.pick(listOf(earlier, thisCall), began, ended, sawBegin = false))
+        assertTrue(CallLogLookup.isSure(thisCall, began, ended, sawBegin = false))
+        assertNull("this call's row isn't written yet", CallLogLookup.pick(listOf(earlier), began, ended, sawBegin = false))
+    }
+
+    @Test fun aLeftoverRecordingIsNamedAfterTheCallItWasPartOf() {
+        val at = began + 30 * sec // the leftover started 30 s into the call
+        val thisCall = row(began - 5 * sec)
+        val before = row(began - 300 * sec, CallLog.Calls.OUTGOING_TYPE, "+911111111111", written = began - 200 * sec)
+        val after = row(ended + 60 * sec, CallLog.Calls.OUTGOING_TYPE, "+912222222222", written = ended + 90 * sec)
+        val missed = row(at - sec, CallLog.Calls.MISSED_TYPE, "+913333333333", written = at + sec)
+        assertEquals(thisCall, CallLogLookup.spanning(listOf(before, thisCall, after, missed), at))
+        assertNull(CallLogLookup.spanning(listOf(before, after, missed), at))
+    }
+
+    @Test fun aLeftoverThatStartedJustBeforeTheCallLogTimeStillMatches() {
+        val dialled = row(began + 500, CallLog.Calls.OUTGOING_TYPE)
+        assertEquals(dialled, CallLogLookup.spanning(listOf(dialled), began))
+    }
+
     // The call log is written as a call ends, sometimes just after Koel hears that it did.
 
     private class FakeTime {

@@ -14,11 +14,14 @@ class RecordingsFileTest {
 
     @get:Rule val tmp = TemporaryFolder()
 
-    /** Start of a call: provisional file, audio written, then labelled from the call log. */
+    /** Stands in for the AAC-to-m4a step, which needs Android's media classes. */
+    private val copy: (File, File) -> Boolean = { src, dst -> src.copyTo(dst, overwrite = true); true }
+
+    /** Start of a call: working file, audio written, then saved and named from the call log. */
     private fun recordCall(dir: File, info: CallInfo?): File {
-        val provisional = Recordings.newFileIn(dir, null, null, incoming = true)
-        provisional.writeBytes(ByteArray(2048) { 1 })
-        return Recordings.finalize(provisional, info)
+        val part = Recordings.newPartIn(dir, incoming = true)
+        part.writeBytes(ByteArray(2048) { 1 })
+        return Recordings.finalize(part, info, copy)!!
     }
 
     @Test fun issue1PersianContactIsSavedAndListedCorrectly() {
@@ -73,20 +76,56 @@ class RecordingsFileTest {
         assertEquals("+919876543210", r.displayName)
     }
 
-    @Test fun noCallLogLeavesProvisionalFile() {
+    @Test fun noCallLogStillSavesTheCall() {
         val dir = tmp.newFolder("rec")
-        recordCall(dir, null)
+        val saved = recordCall(dir, null)
+        assertTrue(saved.name.endsWith("__in__unknown.m4a"))
         assertEquals("Unknown", Recordings.listIn(dir).single().displayName)
+        assertTrue(Recordings.partsIn(dir).isEmpty())
+    }
+
+    @Test fun aCallBeingRecordedIsNotListed() {
+        // It showed as an "Unknown" call that couldn't be played, and deleting it lost the recording.
+        val dir = tmp.newFolder("rec")
+        val part = Recordings.newPartIn(dir, incoming = true).apply { writeBytes(ByteArray(100) { 1 }) }
+        assertTrue(Recordings.listIn(dir).isEmpty())
+        assertEquals(listOf(part), Recordings.partsIn(dir))
+        assertFalse(Recordings.isRecordingName(part.name))
     }
 
     @Test fun finalizeNeverOverwritesAnotherRecording() {
         val dir = tmp.newFolder("rec")
         val info = CallInfo("123", "علی", incoming = true)
-        val first = Recordings.finalize(File(dir, "2026-12-14_10-00-00__in__unknown.m4a").apply { writeText("first") }, info)
-        val second = Recordings.finalize(File(dir, "2026-12-14_10-00-00__in__unknown.m4a").apply { writeText("second") }, info)
+        val first = Recordings.finalize(File(dir, "2026-12-14_10-00-00__in__unknown.recording").apply { writeText("first") }, info, copy)!!
+        val second = Recordings.finalize(File(dir, "2026-12-14_10-00-00__in__unknown.recording").apply { writeText("second") }, info, copy)!!
         assertEquals("first", first.readText())
         assertEquals("second", second.readText())
-        assertEquals(2, dir.listFiles()!!.size)
+        assertEquals("2026-12-14_10-00-00", first.name.substringBefore("__"))
+        assertEquals("a second later", "2026-12-14_10-00-01", second.name.substringBefore("__"))
+        assertEquals(2, Recordings.listIn(dir).size)
+        assertTrue(Recordings.partsIn(dir).isEmpty())
+    }
+
+    @Test fun aPartThatCantBeConvertedIsKeptForLater() {
+        val dir = tmp.newFolder("rec")
+        val part = File(dir, "2026-12-14_10-00-00__in__unknown.recording").apply { writeText("audio") }
+        assertNull(Recordings.finalize(part, null) { _, dst -> dst.writeText("half"); false })
+        assertTrue(part.exists())
+        assertEquals(listOf(part), dir.listFiles()!!.toList())
+    }
+
+    @Test fun anEmptyPartIsNotACall() {
+        val dir = tmp.newFolder("rec")
+        val part = File(dir, "2026-12-14_10-00-00__in__unknown.recording").apply { createNewFile() }
+        assertNull(Recordings.finalize(part, null, copy))
+        assertTrue(dir.listFiles()!!.isEmpty())
+    }
+
+    @Test fun aSavedCallKeepsTheTimeItStarted() {
+        val dir = tmp.newFolder("rec")
+        val part = File(dir, "2026-12-14_10-00-00__in__unknown.recording").apply { writeText("audio") }
+        val saved = Recordings.finalize(part, CallInfo("+98 912 111 2233", "مریم", incoming = false), copy)!!
+        assertEquals("2026-12-14_10-00-00__out__مریم__+989121112233.m4a", saved.name)
     }
 
     @Test fun oldRecordingsStillList() {

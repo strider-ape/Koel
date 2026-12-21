@@ -1,8 +1,14 @@
 package com.koel.app.data
 
 import android.content.Context
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
+import android.media.MediaMuxer
+import android.util.Log
 import java.io.File
+import java.nio.ByteBuffer
 import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -34,36 +40,100 @@ data class Recording(
  */
 object Recordings {
 
+    private const val TAG = "Recordings"
+
     private val stamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).apply { isLenient = false }
 
     fun dir(context: Context): File =
         File(context.getExternalFilesDir(null), "recordings").apply { mkdirs() }
 
     /**
-     * Builds a pending file for a call. [contactName] may be null (unknown number).
-     * The final name is set by [finalize] once the call log says who it was.
+     * Extension of a call while it is being recorded. The recorder writes a plain AAC stream,
+     * which stays playable up to its last frame even if the recorder is killed mid-call;
+     * [finalize] turns it into the .m4a the Library lists. Until then the call isn't listed,
+     * so it can't be played, starred or deleted half-made.
      */
-    fun newFile(context: Context, number: String?, contactName: String?, incoming: Boolean): File =
-        newFileIn(dir(context), number, contactName, incoming)
+    const val PART_EXT = "recording"
 
-    fun newFileIn(dir: File, number: String?, contactName: String?, incoming: Boolean): File {
+    /** A new working file for a call that is starting now. [finalize] names it once the call is known. */
+    fun newPart(context: Context, incoming: Boolean): File = newPartIn(dir(context), incoming)
+
+    fun newPartIn(dir: File, incoming: Boolean): File {
         val time = synchronized(stamp) { stamp.format(Date()) }
-        return File(dir, RecordingName.build(time, incoming, contactName, number))
+        val name = RecordingName.build(time, incoming, null, null).removeSuffix(".${RecordingName.EXT}")
+        return File(dir, "$name.$PART_EXT")
+    }
+
+    /** Working files in [dir]: calls being recorded, or left over when Koel or its recorder was stopped. */
+    fun partsIn(dir: File): List<File> =
+        dir.listFiles { f -> f.isFile && f.extension == PART_EXT }?.toList() ?: emptyList()
+
+    /**
+     * Saves the call recorded in [part] as an .m4a named after [info] (who it was with; null
+     * if that isn't known), and deletes [part]. Returns the saved recording, or null if there
+     * was nothing to save (the part is deleted) or it couldn't be converted (the part is kept,
+     * to try again later). Never overwrites another recording: a call starting in the same
+     * second as another is saved a second later.
+     */
+    fun finalize(part: File, info: CallInfo?, convert: (File, File) -> Boolean = ::toM4a): File? {
+        val dir = part.parentFile ?: return null
+        if (part.length() == 0L) {
+            part.delete()
+            return null
+        }
+        val started = startedAt(part)
+        val incoming = info?.incoming ?: RecordingName.parse(part.nameWithoutExtension).incoming
+        val target = (0 until 60).asSequence()
+            .map { s -> synchronized(stamp) { stamp.format(Date(started + s * 1000L)) } }
+            .map { time -> File(dir, RecordingName.build(time, incoming, info?.name, info?.number)) }
+            .firstOrNull { !it.exists() } ?: return null
+        val pending = File(dir, "${target.name}.pending")
+        val converted = runCatching { convert(part, pending) }.getOrDefault(false)
+        if (!converted || pending.length() == 0L || !pending.renameTo(target)) {
+            pending.delete()
+            return null
+        }
+        part.delete()
+        return target
     }
 
     /**
-     * Renames a provisional recording to its final name once the call is known.
-     * Keeps the original timestamp prefix; returns the new file (or the old one on failure).
-     * Never overwrites another recording.
+     * Copies the audio of [src] (the recorder's AAC stream) into an .m4a at [dst], as is: no
+     * re-encoding. False if [src] has no audio that can be read.
      */
-    fun finalize(file: File, info: CallInfo?): File {
-        if (info == null) return file
-        val timePart = file.nameWithoutExtension.substringBefore(RecordingName.SEP)
-            .ifBlank { synchronized(stamp) { stamp.format(Date(file.lastModified())) } }
-        val target = File(file.parentFile, RecordingName.build(timePart, info.incoming, info.name, info.number))
-        if (target == file) return file
-        if (target.exists()) return file
-        return if (file.renameTo(target)) target else file
+    fun toM4a(src: File, dst: File): Boolean {
+        val extractor = MediaExtractor()
+        var muxer: MediaMuxer? = null
+        try {
+            extractor.setDataSource(src.path)
+            val track = (0 until extractor.trackCount).firstOrNull {
+                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+            } ?: return false
+            extractor.selectTrack(track)
+            val m = MediaMuxer(dst.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4).also { muxer = it }
+            val out = m.addTrack(extractor.getTrackFormat(track))
+            m.start()
+            val buf = ByteBuffer.allocate(256 * 1024)
+            val info = MediaCodec.BufferInfo()
+            var frames = 0
+            while (true) {
+                val size = extractor.readSampleData(buf, 0)
+                if (size < 0) break
+                info.set(0, size, extractor.sampleTime, MediaCodec.BUFFER_FLAG_KEY_FRAME)
+                m.writeSampleData(out, buf, info)
+                frames++
+                extractor.advance()
+            }
+            if (frames == 0) return false
+            m.stop()
+            return true
+        } catch (e: Exception) {
+            Log.w(TAG, "can't save ${src.name} as m4a: $e")
+            return false
+        } finally {
+            runCatching { muxer?.release() }
+            extractor.release()
+        }
     }
 
     /** Newest first. Reads each file's length, so call it off the main thread. */

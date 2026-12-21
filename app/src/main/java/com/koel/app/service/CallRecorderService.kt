@@ -18,27 +18,61 @@ import android.telephony.TelephonyManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import com.koel.app.IRecorderService
 import com.koel.app.R
+import com.koel.app.data.CallInfo
+import com.koel.app.data.CallLogLookup
+import com.koel.app.data.Exporter
+import com.koel.app.data.Prefs
 import com.koel.app.data.Recordings
+import com.koel.app.data.Retention
 import com.koel.app.ui.MainActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Collections
 import java.util.concurrent.Executors
 
 /**
- * Foreground service that stays alive to watch call state. When a call is connected
- * it asks the Shizuku-backed [com.koel.app.IRecorderService] to record the call
- * audio, and finalizes the file when the call ends.
+ * Foreground service that stays alive to watch call state. When a call is connected it asks
+ * the Shizuku-backed [IRecorderService] to record the call audio, and saves the recording when
+ * the call ends.
+ *
+ * A call is recorded in parts: normally one. If the recorder goes away mid-call (Shizuku or its
+ * process restarted), what it recorded is kept and the rest of the call goes into a new part as
+ * soon as the recorder is back. Parts are working files ([Recordings.PART_EXT]) that the Library
+ * doesn't list until the call is saved. Parts left by a Koel that was stopped mid-call are saved
+ * the next time the phone is idle.
  */
 class CallRecorderService : Service() {
 
     private lateinit var tm: TelephonyManager
     private var callback: TelephonyCallback? = null
-    private var currentFile: File? = null
-    @Volatile private var recording = false
-    private var lastNumber: String? = null
-    private var callStartedAt = 0L
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    // The call, as the main thread sees it.
+    /** The phone is in a call (off the hook). */
+    private var inCall = false
+    /** The phone was idle at least once since Koel started watching. */
+    private var sawIdle = false
     /** When the current call began: started ringing, or was dialled. 0 between calls. */
     private var callBeganAt = 0L
+    /** Whether Koel saw the current call begin, rather than finding it already going. */
+    private var sawCallBegin = true
+    /** When the first part of the current call started recording; 0 until one has. */
+    private var callStartedAt = 0L
+
+    /** The part being recorded now, and the recorder recording it. */
+    private var current: File? = null
+    private var currentRecorder: IRecorderService? = null
+    /** Parts of the current call that already ended: their recorder went away mid-call. */
+    private val endedParts = mutableListOf<File>()
+    /** Parts that aren't leftovers: being recorded, or waiting to be saved. Any thread. */
+    private val inUse: MutableSet<File> = Collections.synchronizedSet(mutableSetOf())
+
     /** Names, copies and tidies each finished call, one at a time, off the main thread. */
     private val finisher = Executors.newSingleThreadExecutor()
 
@@ -49,6 +83,11 @@ class CallRecorderService : Service() {
             this, NOTIF_ID, buildNotification("Watching for calls"), FOREGROUND_TYPE,
         )
         registerCallback()
+        // The recorder can be ready only after the call started (Koel was restarted mid-call),
+        // or come back during it (Shizuku restarted).
+        scope.launch {
+            ShizukuManager.state.collect { if (it == ShizukuManager.State.READY) recorderReady() }
+        }
     }
 
     private fun registerCallback() {
@@ -69,91 +108,159 @@ class CallRecorderService : Service() {
     }
 
     private fun handleState(state: Int) {
-        // The call log dates a call from its first ring (or from dialling), so that is what
-        // the recording is matched to, however long the phone rang before it was answered.
-        if (state != TelephonyManager.CALL_STATE_IDLE && callBeganAt == 0L) callBeganAt = System.currentTimeMillis()
-        when (state) {
-            TelephonyManager.CALL_STATE_OFFHOOK -> if (!recording) startRecording()
-            TelephonyManager.CALL_STATE_IDLE -> {
-                if (recording) stopRecording()
-                callBeganAt = 0L
-            }
-            // RINGING: we wait for OFFHOOK (call actually connected) before recording.
-        }
-    }
-
-    private fun startRecording() {
-        val svc = ShizukuManager.service
-        if (svc == null) {
-            Log.w(TAG, "no recorder service bound; cannot record this call")
-            notify("Call not recorded - Shizuku not ready")
+        if (state == TelephonyManager.CALL_STATE_IDLE) {
+            callEnded()
             return
         }
-        val incoming = true // refined later via call log; OFFHOOK alone can't tell direction
-        val file = Recordings.newFile(this, lastNumber, null, incoming)
-        currentFile = file
-        try {
-            val pfd = ParcelFileDescriptor.open(
-                file, ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_WRITE_ONLY
-            )
-            val enhance = com.koel.app.data.Prefs(this).enhanceAudio
-            val err = svc.start(pfd, VOICE_CALL_SOURCE, enhance)
-            if (err != null) {
-                Log.e(TAG, "recorder start error: $err")
-                notify("Recording failed: $err")
-                file.delete()
-                currentFile = null
-            } else {
-                recording = true
-                callStartedAt = System.currentTimeMillis()
-                RecorderStatus.started(callStartedAt)
-                notify("Recording call", since = callStartedAt)
-            }
-        } catch (t: Throwable) {
-            Log.e(TAG, "startRecording failed", t)
-            currentFile = null
+        // The call log dates a call from its first ring (or from dialling), so that is what
+        // the recording is matched to, however long the phone rang before it was answered.
+        if (callBeganAt == 0L) {
+            callBeganAt = System.currentTimeMillis()
+            sawCallBegin = sawIdle
         }
+        if (state == TelephonyManager.CALL_STATE_OFFHOOK) {
+            inCall = true
+            if (current == null) startPart()
+        }
+        // RINGING: we wait for OFFHOOK (call actually connected) before recording.
     }
 
-    private fun stopRecording() {
-        val svc = ShizukuManager.service
-        recording = false
+    /** The phone is idle: saves the call that just ended, if any, and any leftovers. */
+    private fun callEnded() {
+        inCall = false
+        sawIdle = true
+        endPart()
         RecorderStatus.stopped()
-        val result = runCatching { svc?.stop() }.getOrNull()
-        Log.i(TAG, "stop result: $result")
+        val parts = endedParts.toList()
+        endedParts.clear()
         val began = callBeganAt.takeIf { it > 0 } ?: callStartedAt
         val ended = System.currentTimeMillis()
-        currentFile?.let { f ->
-            if (!f.exists() || f.length() == 0L) {
-                f.delete()
-            } else {
-                // Waits for the call log, so not on the main thread; a next call can start meanwhile.
-                finisher.execute { finish(f, began, ended) }
-            }
-        }
-        currentFile = null
+        val sawBegin = sawCallBegin
+        callBeganAt = 0L
+        callStartedAt = 0L
+        sawCallBegin = true
         notify("Watching for calls")
+        // Waits for the call log, so not on the main thread; a next call can start meanwhile.
+        finisher.execute { finishCall(parts, began, ended, sawBegin) }
     }
 
-    /** Names the recording [f] of the call from [began] to [ended], copies it out and tidies up. */
-    private fun finish(f: File, began: Long, ended: Long) {
-        try {
-            val info = com.koel.app.data.CallLogLookup.forCall(this, began, ended)
-            if (info == null) Log.w(TAG, "call not found in the call log; saved without a name")
-            val finalFile = com.koel.app.data.Recordings.finalize(f, info)
-            Log.i(TAG, "saved ${finalFile.name}")
-            if (com.koel.app.data.Prefs(this).exportToDownloads) {
-                val ok = com.koel.app.data.Exporter.export(this, finalFile)
-                Log.i(TAG, "export to Downloads/Koel: $ok")
-            }
-            // "Delete old calls": done here too, so it happens even if Koel isn't opened.
-            val gone = com.koel.app.data.Retention.apply(this)
-            if (gone.isNotEmpty()) Log.i(TAG, "deleted ${gone.size} old calls")
-        } catch (t: Throwable) {
-            Log.e(TAG, "finishing the recording failed", t)
-        } finally {
-            RecorderStatus.saved()
+    private fun startPart() {
+        val svc = ShizukuManager.service
+        if (svc == null) {
+            // Recorded as soon as the recorder is ready: see recorderReady().
+            Log.w(TAG, "no recorder yet; recording this call once there is")
+            notify("Waiting for Shizuku to record this call")
+            return
         }
+        val file = Recordings.newPart(this, incoming = true) // the call log tells the direction later
+        val enhance = Prefs(this).enhanceAudio
+        var err = startInto(svc, file, enhance)
+        if (err == "already recording") {
+            // A recorder left running by an earlier Koel: end its recording (it is saved with
+            // the leftovers) and start this one.
+            Log.w(TAG, "the recorder was still recording; stopping it: ${runCatching { svc.stop() }.getOrNull()}")
+            err = startInto(svc, file, enhance)
+        }
+        if (err != null) {
+            Log.e(TAG, "recorder start error: $err")
+            file.delete()
+            notify("Recording failed: $err")
+            return
+        }
+        current = file
+        currentRecorder = svc
+        inUse += file
+        if (callStartedAt == 0L) callStartedAt = System.currentTimeMillis()
+        RecorderStatus.started(callStartedAt)
+        notify("Recording call", since = callStartedAt)
+    }
+
+    /** Has [svc] record into [file]. Null if it started, else what went wrong. */
+    private fun startInto(svc: IRecorderService, file: File, enhance: Boolean): String? = try {
+        ParcelFileDescriptor.open(
+            file,
+            ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_WRITE_ONLY or ParcelFileDescriptor.MODE_TRUNCATE,
+        ).use { pfd -> svc.start(pfd, VOICE_CALL_SOURCE, enhance) }
+    } catch (t: Throwable) {
+        Log.e(TAG, "starting the recorder failed", t)
+        t.message ?: t.javaClass.simpleName
+    }
+
+    /** Ends the part being recorded, if any. It is saved with the rest of the call when the call ends. */
+    private fun endPart() {
+        val f = current ?: return
+        val svc = ShizukuManager.service
+        // Only the recorder that has the part can end it. If that recorder went away, so did its
+        // recording: what it wrote until then is in the file, and stays playable.
+        val result = if (svc != null && svc === currentRecorder) {
+            runCatching { svc.stop() }.getOrElse { "ERR:${it.message ?: it.javaClass.simpleName}" }
+        } else {
+            "ERR:the recorder went away"
+        }
+        Log.i(TAG, "stop result: $result")
+        current = null
+        currentRecorder = null
+        endedParts += f
+    }
+
+    /** The recorder is (back) up: records the rest of the call, if one is going on. */
+    private fun recorderReady() {
+        val svc = ShizukuManager.service ?: return
+        if (current != null && currentRecorder !== svc) {
+            Log.w(TAG, "the recorder came back during the call; recording the rest as a new part")
+            endPart()
+        }
+        if (inCall && current == null) startPart()
+    }
+
+    /**
+     * Saves the [parts] of the call from [began] to [ended], then any leftovers, then applies
+     * "Delete old calls". On the finisher thread.
+     */
+    private fun finishCall(parts: List<File>, began: Long, ended: Long, sawBegin: Boolean) {
+        var changed = false
+        try {
+            if (parts.isNotEmpty()) {
+                val info = CallLogLookup.forCall(this, began, ended, sawBegin)
+                if (info == null) Log.w(TAG, "call not found in the call log; saved without a name")
+                for (part in parts) changed = save(part, info) || changed
+            }
+            // Left by a Koel that was stopped mid-call, or not saved before. A part still being
+            // written by a recorder Koel lost track of keeps changing, so it is left alone.
+            val now = System.currentTimeMillis()
+            Recordings.partsIn(Recordings.dir(this))
+                .filter { it !in inUse && now - it.lastModified() > LEFTOVER_MS }
+                .forEach { part ->
+                    Log.i(TAG, "saving a recording left over from an earlier call")
+                    changed = save(part, CallLogLookup.forLeftover(this, Recordings.startedAt(part))) || changed
+                }
+            // "Delete old calls": done here too, so it happens even if Koel isn't opened.
+            val gone = Retention.apply(this)
+            if (gone.isNotEmpty()) {
+                Log.i(TAG, "deleted ${gone.size} old calls")
+                changed = true
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "finishing the call failed", t)
+        } finally {
+            inUse.removeAll(parts.toSet())
+            if (changed) RecorderStatus.saved()
+        }
+    }
+
+    /** Saves [part] as a recording named after [info], and copies it out. False if nothing was saved. */
+    private fun save(part: File, info: CallInfo?): Boolean {
+        val f = Recordings.finalize(part, info)
+        if (f == null) {
+            if (part.exists()) Log.w(TAG, "couldn't save ${part.name}; kept to try again later")
+            return false
+        }
+        Log.i(TAG, "saved ${f.name}")
+        if (Prefs(this).exportToDownloads) {
+            val ok = Exporter.export(this, f)
+            Log.i(TAG, "export to Downloads/Koel: $ok")
+        }
+        return true
     }
 
     /** [since]: the call being recorded started then; the notification counts up from it. */
@@ -186,7 +293,18 @@ class CallRecorderService : Service() {
 
     override fun onDestroy() {
         callback?.let { tm.unregisterTelephonyCallback(it) }
-        if (recording) stopRecording()
+        scope.cancel()
+        // Turned off during a call: what was recorded until now is saved.
+        endPart()
+        if (endedParts.isNotEmpty()) {
+            RecorderStatus.stopped()
+            val parts = endedParts.toList()
+            endedParts.clear()
+            val began = callBeganAt.takeIf { it > 0 } ?: callStartedAt
+            val sawBegin = sawCallBegin
+            val ended = System.currentTimeMillis()
+            finisher.execute { finishCall(parts, began, ended, sawBegin) }
+        }
         finisher.shutdown() // lets a call that is being finished complete
         super.onDestroy()
     }
@@ -197,6 +315,8 @@ class CallRecorderService : Service() {
         private const val TAG = "CallRecorderService"
         private const val CHANNEL = "koel.watch"
         private const val NOTIF_ID = 1
+        /** A working file untouched this long isn't being recorded into any more. */
+        private const val LEFTOVER_MS = 5_000L
         // MediaRecorder.AudioSource.VOICE_CALL == 4. Proven to carry both sides on this device.
         const val VOICE_CALL_SOURCE = MediaRecorder.AudioSource.VOICE_CALL
 
