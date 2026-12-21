@@ -366,7 +366,9 @@ fun KoelApp(actions: KoelActions) {
                                     copyFolder = Exporter.folderLabel(copyFolder),
                                     copyFolderChosen = copyFolder != null,
                                     keep = keep,
-                                    expiredBy = { k -> Retention.expired(calls.orEmpty(), k, System.currentTimeMillis(), starred).size },
+                                    expiredBy = calls?.let { list ->
+                                        { k -> Retention.expired(list, k, System.currentTimeMillis(), starred).size }
+                                    },
                                     version = actions.version,
                                     bottomSpace = bottomSpace,
                                     onAutoRecord = ::setAuto,

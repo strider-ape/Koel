@@ -28,7 +28,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,7 +59,8 @@ fun SettingsScreen(
     copyFolderChosen: Boolean,
     keep: KeepFor,
     /** How many calls [KeepFor] would delete right now. */
-    expiredBy: (KeepFor) -> Int,
+    /** How many calls a setting would delete now; null while the calls are still loading. */
+    expiredBy: ((KeepFor) -> Int)?,
     version: String,
     bottomSpace: Dp,
     onAutoRecord: (Boolean) -> Unit,
@@ -216,9 +216,11 @@ private fun ActionRow(title: String, subtitle: String, icon: Int, onClick: () ->
  * says how many, and the button says so too, before anything is deleted.
  */
 @Composable
-private fun KeepDialog(current: KeepFor, expiredBy: (KeepFor) -> Int, onDismiss: () -> Unit, onChoose: (KeepFor) -> Unit) {
+private fun KeepDialog(current: KeepFor, expiredBy: ((KeepFor) -> Int)?, onDismiss: () -> Unit, onChoose: (KeepFor) -> Unit) {
     var choice by rememberSaveable { mutableStateOf(current) }
-    val count = remember(choice) { expiredBy(choice) }
+    // Counted again whenever the calls change. When the screen is rebuilt (rotation, dark mode)
+    // they are loaded again, and until they are, nothing can be deleted without the warning.
+    val count = if (choice == current) 0 else expiredBy?.invoke(choice)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Delete old calls") },
@@ -241,7 +243,7 @@ private fun KeepDialog(current: KeepFor, expiredBy: (KeepFor) -> Int, onDismiss:
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (count > 0 && choice != current) Text(
+                if (count != null && count > 0) Text(
                     "${TimeText.calls(count)} will be deleted now.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error,
@@ -250,8 +252,14 @@ private fun KeepDialog(current: KeepFor, expiredBy: (KeepFor) -> Int, onDismiss:
             }
         },
         confirmButton = {
-            TextButton(onClick = { onChoose(choice) }) {
-                Text(if (count > 0 && choice != current) "Delete ${TimeText.calls(count)}" else "Done")
+            TextButton(onClick = { onChoose(choice) }, enabled = count != null) {
+                Text(
+                    when {
+                        count == null -> "Counting calls…"
+                        count > 0 -> "Delete ${TimeText.calls(count)}"
+                        else -> "Done"
+                    },
+                )
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
