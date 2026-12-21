@@ -186,11 +186,20 @@ object Waveform {
         return digest.joinToString("") { "%02x".format(it) }
     }
 
-    fun write(target: File, levels: ByteArray) {
-        target.parentFile?.mkdirs()
+    /**
+     * Saves [levels] to [target]. False if it can't (storage full, or the folder can't be made):
+     * the waveform is then just measured again the next time it is shown.
+     */
+    fun write(target: File, levels: ByteArray): Boolean {
         val tmp = File(target.parentFile, target.name + ".tmp")
-        tmp.writeBytes(HEADER + levels)
-        if (!tmp.renameTo(target)) tmp.delete()
+        return try {
+            target.parentFile?.mkdirs()
+            tmp.writeBytes(HEADER + levels)
+            tmp.renameTo(target) || false.also { tmp.delete() }
+        } catch (e: Exception) {
+            tmp.delete()
+            false
+        }
     }
 
     /** The levels saved in [source], or null if there are none or they aren't Koel's. */
@@ -224,7 +233,9 @@ object Waveform {
             synchronized(memory) { memory[key] }?.let { return@withContext it }
             val saved = File(cacheDir(context), "$key.wave")
             val ctx = currentCoroutineContext()
-            val levels = read(saved) ?: measure(file) { ctx.isActive }?.also { write(saved, it) }
+            val levels = read(saved) ?: measure(file) { ctx.isActive }?.also {
+                if (!write(saved, it)) Log.w(TAG, "can't save the waveform of ${file.name}")
+            }
             levels?.also { synchronized(memory) { memory[key] = it } }
         }
     }

@@ -2,6 +2,7 @@ package com.koel.app.data
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -71,7 +72,7 @@ class WaveformTest {
     @Test fun savedLevelsReadBackAndForeignFilesDoNot() {
         val f = File(tmp.root, "waveforms/a.wave")
         val levels = ByteArray(1000) { (it % 256).toByte() }
-        Waveform.write(f, levels)
+        assertTrue(Waveform.write(f, levels))
         assertArrayEquals(levels, Waveform.read(f))
         assertNull(Waveform.read(File(tmp.root, "missing.wave")))
         assertNull(Waveform.read(File(tmp.root, "junk.wave").apply { writeBytes(byteArrayOf(1, 2, 3, 4, 5)) }))
@@ -98,5 +99,12 @@ class WaveformTest {
         // MediaExtractor isn't there in unit tests either way: what matters is null, not a crash.
         val f = tmp.newFile("broken.m4a").apply { writeText("not audio") }
         assertNull(runCatching { Waveform.measure(f) }.getOrNull())
+    }
+
+    @Test fun aCacheThatCantBeWrittenIsNotACrash() {
+        // Storage full, or the cache folder can't be made: opening the Library crashed.
+        val notAFolder = tmp.newFile("waveforms")
+        assertFalse(Waveform.write(File(notAFolder, "abc.wave"), byteArrayOf(1, 2, 3)))
+        assertTrue(notAFolder.isFile)
     }
 }
