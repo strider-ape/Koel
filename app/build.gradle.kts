@@ -13,8 +13,8 @@ android {
         applicationId = "com.koel.app"
         minSdk = 31 // AudioRecord.Builder.setContext + AttributionSource
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.7.1"
+        versionCode = 10
+        versionName = "0.7.2"
     }
 
     // Release key: release.jks + keystore.properties in the project root (both git-ignored;
