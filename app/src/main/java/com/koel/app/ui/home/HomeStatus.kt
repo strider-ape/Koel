@@ -61,7 +61,7 @@ object HomeStatus {
         !autoRecord -> Ui(Look.OFF, "Off", "Calls aren't being recorded.", Action.TURN_ON, "Turn on")
         autostartOff -> Ui(
             Look.LISTENING, "Listening",
-            "Turn on Autostart for Koel, or calls aren't recorded after the phone stops Koel.",
+            "Turn on Autostart for Koel, or calls aren't recorded once the phone stops Koel.",
             Action.OPEN_AUTOSTART, "Turn on Autostart",
         )
         else -> Ui(Look.LISTENING, "Listening", "Every call is recorded by itself.")

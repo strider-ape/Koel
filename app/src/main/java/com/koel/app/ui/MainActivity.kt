@@ -147,11 +147,25 @@ class MainActivity : ComponentActivity(), KoelActions {
         }
     }
 
-    override fun openAppSettings() {
-        try {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
-        } catch (_: ActivityNotFoundException) {
-            // no settings app
+    /**
+     * HyperOS's "Background autostart" list (MIUI's "Autostart"). Koel's own App info page has no
+     * Autostart switch there, so that is only the last resort.
+     */
+    override fun openAutostart() {
+        val pages = listOf(
+            Intent("miui.intent.action.OP_AUTO_START"),
+            Intent().setClassName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()),
+        )
+        for (page in pages) {
+            try {
+                startActivity(page)
+                return
+            } catch (_: ActivityNotFoundException) {
+                // try the next page
+            } catch (_: SecurityException) {
+                // not open to other apps on this phone: try the next page
+            }
         }
     }
 

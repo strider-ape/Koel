@@ -107,8 +107,8 @@ interface KoelActions {
     fun openShizuku()
     fun setAutoRecord(on: Boolean)
     fun openUrl(url: String)
-    /** Koel's page in the phone's settings, which has Xiaomi's Autostart switch. */
-    fun openAppSettings()
+    /** Xiaomi's Autostart page, where Koel can be allowed to start by itself. */
+    fun openAutostart()
     /** Offers a recording to another app (messages, mail, Drive). */
     fun share(r: Recording)
     /** Opens the phone app with [number] ready to call. */
@@ -375,7 +375,7 @@ fun KoelApp(actions: KoelActions) {
                                                 HomeStatus.Action.ALLOW_SHIZUKU -> ShizukuManager.requestPermission()
                                                 HomeStatus.Action.TRY_AGAIN -> ShizukuManager.refresh()
                                                 HomeStatus.Action.TURN_ON -> setAuto(true)
-                                                HomeStatus.Action.OPEN_AUTOSTART -> actions.openAppSettings()
+                                                HomeStatus.Action.OPEN_AUTOSTART -> actions.openAutostart()
                                             }
                                         },
                                         onPlay = ::toggle,

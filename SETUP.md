@@ -143,7 +143,9 @@ HyperOS aggressively stops background apps. Do all of these for **Koel** (and Sh
 
 1. **Recents screen →** swipe down on the Koel card → tap the **lock** icon.
 2. **Settings → Apps → Koel → Battery saver → No restrictions.**
-3. **Settings → Apps → Koel → Autostart → On.**
+3. **Background autostart → Koel → On** (called **Autostart** on MIUI). HyperOS's App info
+   page for Koel has no such switch: while it's off, Koel's Home shows a **Turn on Autostart**
+   button that opens the list, where you turn Koel on.
 4. Same three for **Shizuku**.
 
 ---
