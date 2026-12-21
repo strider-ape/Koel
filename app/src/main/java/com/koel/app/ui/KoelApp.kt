@@ -7,6 +7,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -17,8 +19,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
@@ -29,16 +29,12 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.windowInsetsTopHeight
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FloatingToolbarDefaults
-import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,7 +43,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalFloatingToolbar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -63,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -83,10 +79,14 @@ import com.koel.app.service.ShizukuManager
 import com.koel.app.ui.home.HomeScreen
 import com.koel.app.ui.home.HomeStatus
 import com.koel.app.ui.library.LibraryScreen
+import com.koel.app.ui.navbar.GlassNavBar
+import com.koel.app.ui.navbar.NavTab
 import com.koel.app.ui.player.PlayerScreen
 import com.koel.app.ui.settings.SettingsScreen
 import com.koel.app.ui.setup.Setup
 import com.koel.app.ui.setup.SetupScreen
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -343,6 +343,8 @@ fun KoelApp(actions: KoelActions) {
                     onOpenUrl = actions::openUrl,
                 )
             } else {
+                // What the bottom bar's glass shows, blurred: the screens under it.
+                val backdrop = rememberLayerBackdrop()
                 // Keeps every screen clear of a navigation bar or camera cutout at the side (a phone
                 // on its side); the background still reaches the edges.
                 BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
@@ -350,12 +352,13 @@ fun KoelApp(actions: KoelActions) {
                     // there, so the screens keep their height.
                     val wide = maxWidth > maxHeight
                     val navigationBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                    val bottomSpace = if (wide) navigationBar else 96.dp + navigationBar
+                    val bottomSpace = if (wide) navigationBar else 88.dp + navigationBar
                     val sideSpace = if (wide) 88.dp else 0.dp
                     AnimatedContent(
                         screen,
                         transitionSpec = { fadeIn(enter) togetherWith fadeOut(exit) },
                         label = "screen",
+                        modifier = Modifier.fillMaxSize().layerBackdrop(backdrop),
                     ) { s ->
                         Box(Modifier.fillMaxSize().padding(start = if (s == Screen.PLAYER) 0.dp else sideSpace)) {
                             val place: @Composable () -> Unit = {
@@ -452,11 +455,6 @@ fun KoelApp(actions: KoelActions) {
                             .background(MaterialTheme.colorScheme.surface),
                     )
 
-                    val items: @Composable (vertical: Boolean) -> Unit = { vertical ->
-                        ToolbarItem(screen == Screen.HOME, R.drawable.ic_nav_home, "Home", vertical) { screen = Screen.HOME }
-                        ToolbarItem(screen == Screen.LIBRARY, R.drawable.ic_nav_library, "Library", vertical) { screen = Screen.LIBRARY }
-                        ToolbarItem(screen == Screen.SETTINGS, R.drawable.ic_nav_settings, "Settings", vertical) { screen = Screen.SETTINGS }
-                    }
                     if (wide) {
                         AnimatedVisibility(
                             screen != Screen.PLAYER,
@@ -468,20 +466,30 @@ fun KoelApp(actions: KoelActions) {
                                 expanded = true,
                                 colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
                                 modifier = Modifier.padding(start = 16.dp),
-                            ) { items(true) }
+                            ) {
+                                Places.forEach { (place, tab) ->
+                                    ToolbarItem(screen == place, tab.icon, tab.label) { screen = place }
+                                }
+                            }
                         }
                     } else {
+                        // It springs up past its place and settles, and drops away the same way.
+                        val bounce = tween<IntOffset>(400, easing = CubicBezierEasing(0.34f, 1.56f, 0.64f, 1f))
                         AnimatedVisibility(
                             screen != Screen.PLAYER,
-                            enter = slideInVertically { it * 2 },
-                            exit = slideOutVertically { it * 2 },
+                            enter = slideInVertically(bounce) { it } + fadeIn(tween(400)),
+                            exit = slideOutVertically(bounce) { it } + fadeOut(tween(400)),
                             modifier = Modifier.align(Alignment.BottomCenter),
                         ) {
-                            HorizontalFloatingToolbar(
-                                expanded = true,
-                                colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
-                                modifier = Modifier.navigationBarsPadding().padding(bottom = 16.dp),
-                            ) { items(false) }
+                            // Under the player, the bar shows where Back goes.
+                            val shown = if (screen == Screen.PLAYER) playerBack else screen
+                            GlassNavBar(
+                                tabs = Places.map { it.second },
+                                selected = Places.indexOfFirst { it.first == shown }.coerceAtLeast(0),
+                                backdrop = backdrop,
+                                onSelect = { screen = Places[it].first },
+                                modifier = Modifier.navigationBarsPadding().padding(bottom = 8.dp),
+                            )
                         }
                     }
                     SnackbarHost(
@@ -494,22 +502,18 @@ fun KoelApp(actions: KoelActions) {
     }
 }
 
-/**
- * The selected place shows its name in a filled pill; the others are just icons. Down the
- * side ([vertical]) there is no room for names, so the selected place is a filled icon.
- */
+/** The places in the bottom bar and down the side, in order. */
+private val Places = listOf(
+    Screen.HOME to NavTab(R.drawable.ic_nav_home, "Home"),
+    Screen.LIBRARY to NavTab(R.drawable.ic_nav_library, "Library"),
+    Screen.SETTINGS to NavTab(R.drawable.ic_nav_settings, "Settings"),
+)
+
+/** Down the side there is no room for names: the selected place is a filled icon. */
 @Composable
-private fun ToolbarItem(selected: Boolean, @DrawableRes icon: Int, label: String, vertical: Boolean, onClick: () -> Unit) {
-    if (selected && vertical) {
+private fun ToolbarItem(selected: Boolean, @DrawableRes icon: Int, label: String, onClick: () -> Unit) {
+    if (selected) {
         FilledIconButton(onClick = onClick) { Icon(painterResource(icon), contentDescription = label) }
-    } else if (selected) {
-        Button(onClick = onClick) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(label)
-            }
-        }
     } else {
         IconButton(onClick = onClick) { Icon(painterResource(icon), contentDescription = label) }
     }

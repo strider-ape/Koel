@@ -69,6 +69,9 @@ dependencies {
     implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    // The glass of the bottom bar (blur, and the bend at its rim). Apache 2.0. 2.0.1 is built
+    // on Compose 1.12, like this BOM; 2.0.2 would pull all of Compose up to 1.13.
+    implementation("io.github.kyant0:backdrop:2.0.1")
 
     // Playback: ExoPlayer, and a media session so calls keep playing with the screen off,
     // with controls in the notification, on the lock screen and on headphones.
